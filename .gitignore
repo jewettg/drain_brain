@@ -14,3 +14,4 @@ ota_*.bin
 esp32_dump*.bin
 resolved.c
 all_decomp.c
+.esp/

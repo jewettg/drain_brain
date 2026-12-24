@@ -14,7 +14,7 @@ Nothing here has been verified on the bench yet; `FIRMWARE_PLAN.md` Phase 0 does
 | --- | --- |
 | "ESP32" | It is an **ESP32-S2** (module **ESP32-S2-SOLO**, single-core Xtensa LX7, 4 MB flash, Wi-Fi only, no Bluetooth). Build for target `esp32s2`. |
 | "Pump motor, probably on/off" | On this PCB (6.3.0) the firmware drives the white connector as a **bidirectional pair** (H-bridge inputs INA/INB), and calls it a **valve** (Open/Close). See §4. |
-| Battery "4×AA" | Manual contradicts itself (2 AA in one place, 4 AA in another). Firmware's battery range is 2.2–3.0 V, which looks like **2×AA**. Measure the pack. See §6. |
+| Battery "4×AA" | Manual contradicts itself (2 AA in one place, 4 AA in another). Firmware's battery range is 2.2–3.0 V, which looks like **2×AA**. Measured: the holder is **2S2P**, 3.15 V with fresh cells, so the 3 V range is right. See §6. |
 | 2 buttons | Firmware has **two** user inputs: a wake/dispense button and a reset/factory-reset button. Which physical switch is which is unconfirmed. See §7. |
 
 ## 2. Board identification
@@ -116,10 +116,14 @@ feature; the factory default is **disabled (0)** in the config we dumped, so ena
   >10 points higher). Levels: **low ≤ 20 %**, **critical ≤ 10 %**. Sampling is skipped while the valve/motor is active, so the
   reading is not pulled down by the load. When external power is present the firmware does not evaluate battery level.
 - **Dispense policy**: with battery below `disp-low-bat` (20 %) it refuses to dispense.
-- **Open question**: 2200–3000 mV matches 2×AA (3.0 V fresh). If your pack is 4×AA in series (6.0 V) the pin would see ~2.5 V
-  after the divider, near the ADC's upper range. Measure the pack and ADC pin once to fix the real divider ratio, then
-  recompute the percent curve (alkaline cells are ~1.5 V fresh, ~1.0 V empty; the curve is steep, so use thresholds, not
-  precise percent).
+- **Bench finding (battery holder, measured)**: the 4-slot holder is **2S2P**: slots 1+2 are one parallel pair and slots 3+4
+  another, and the two pairs are in series. Measured with fresh cells (slots numbered left to right): slots 1-2 pair 1.5 V,
+  slots 3-4 pair 1.5 V, slot 2 negative to slot 3 positive 3.15 V, and the controller's BAT connector reads **3.15 V** with the
+  holder plugged in. That matches the stock firmware's 2200–3000 mV (2×AA-equivalent) range; the "4×AA" holder simply gives
+  3 V with twice the capacity. (An earlier 1.6 V reading at the holder's plug is unexplained and superseded; the top contacts
+  are hidden, so the plate-to-wire assumptions from continuity checks were wrong.)
+  Still open: confirm the real GPIO8 divider ratio with the probe's `adc` command against the meter. Alkaline cells are
+  ~1.5 V fresh, ~1.0 V empty; the curve is steep, so use thresholds, not a precise percent.
 
 ## 7. Buttons
 
@@ -157,7 +161,7 @@ doses-from-cloud timing tables. The new firmware replaces them (see `FIRMWARE_PL
 1. Which switch is on GPIO6 vs GPIO17 (SW1 question) — Phase 0.
 2. Motor vs. latching valve behavior and real pulse width — Phase 0 scope on OUTA1/OUTB1 or meter + `ADC_CUR`.
 3. GPIO of `ADC_CUR` — Phase 0 ADC scan.
-4. Real battery divider and pack size — meter once.
+4. Real battery divider (pack is 3.15 V, 2S2P, see §6) — compare `adc` on GPIO8 against the meter.
 5. Identity of U1 (marking removed) — determines PWM/speed feasibility.
 6. GPIO15 and GPIO2 purpose — trace on the board.
 7. FCC external/internal photos and the schematic references have not been mined yet; the internal-photo PDF may show U1 and
