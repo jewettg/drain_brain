@@ -38,6 +38,35 @@ def test_auth_required_and_token_encrypted(client, settings, dev_id):
     assert "token_enc" not in client.get("/api/v1/devices").json()[0]
 
 
+# ---- browser login (session cookie), vs the API's Basic Auth --------------
+
+def test_browser_navigation_redirects_to_login_not_a_basic_popup(client):
+    anon = TestClient(client.app, follow_redirects=False)
+    r = anon.get("/", headers={"Accept": "text/html,application/xhtml+xml"})
+    assert r.status_code == 303 and r.headers["location"] == "/login?next=/"
+    assert "WWW-Authenticate" not in r.headers          # the whole point: no native Basic-Auth popup
+    # the API keeps its own, unrelated challenge
+    assert anon.get("/api/v1/devices").headers["WWW-Authenticate"] == 'Basic realm="brain_drain_hub"'
+
+
+def test_login_page_and_session_cookie(client, settings):
+    anon = TestClient(client.app)
+    assert "Sign in" in anon.get("/login").text
+    bad = anon.post("/login", data={"password": "wrong", "next": "/"})
+    assert bad.status_code == 200 and "Wrong password" in bad.text
+    ok = anon.post("/login", data={"password": "pw", "next": "/"}, follow_redirects=False)
+    assert ok.status_code == 303 and ok.headers["location"] == "/"
+    assert "session" in ok.cookies
+    # the cookie alone, no Basic header at all, is enough for every browser-facing page
+    assert anon.get("/").status_code == 200
+    assert "Fleet" in anon.get("/").text
+    assert anon.get("/alerts").status_code == 200
+    # logging out drops the session; the cookie is deleted and reusing it fails again
+    out = anon.post("/logout", follow_redirects=False)
+    assert out.status_code == 303 and out.headers["location"] == "/login"
+    assert anon.get("/").status_code == 401
+
+
 # ---- webhook: HMAC + dedupe ----------------------------------------------
 
 def test_hook_hmac_and_dedupe(client, sim, dev_id, settings):

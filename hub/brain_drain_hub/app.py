@@ -52,16 +52,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.filters["ts"] = fmt_ts
-    # A quoted realm matters: without one, some browsers (Safari in Private Browsing, notably) never
-    # attach the credentials to the retry and loop forever reissuing the same unauthenticated request.
-    basic = HTTPBasic(realm="brain_drain_hub")
+    # auto_error=False: never let FastAPI's own HTTPBasic dependency force a native browser popup by
+    # itself. Every 401 below is raised explicitly, so headers (and whether to even send
+    # WWW-Authenticate) are always our own choice.
+    basic = HTTPBasic(realm="brain_drain_hub", auto_error=False)
+    app.state.sessions = {}            # cookie value -> created (epoch); in-memory, a restart logs everyone out
+    SESSION_MAX_AGE = 30 * 86400
 
-    # Placeholder auth: one shared admin password from env (roles/SSO come later).
+    def check_creds(creds: HTTPBasicCredentials | None) -> bool:
+        return bool(creds) and secrets.compare_digest(creds.username, "admin") and secrets.compare_digest(creds.password, settings.admin_password)
+
+    def current_session_user(request: Request) -> str | None:
+        token = request.cookies.get("session")
+        created = app.state.sessions.get(token) if token else None
+        if created and time.time() - created < SESSION_MAX_AGE:
+            return "admin"
+        return None
+
+    # Placeholder auth: one shared admin password from env (roles/SSO come later). Used by the JSON API
+    # only; scripts and the existing test suite use this, unchanged, with the usual 401 + WWW-Authenticate.
     def auth(creds: HTTPBasicCredentials = Depends(basic)) -> str:
-        if not (secrets.compare_digest(creds.username, "admin")
-                and secrets.compare_digest(creds.password, settings.admin_password)):
+        if not check_creds(creds):
             raise HTTPException(401, "Unauthorized", headers={"WWW-Authenticate": 'Basic realm="brain_drain_hub"'})
-        return creds.username
+        return "admin"
+
+    # Used by every browser-facing page and form. A session cookie (set by /login) or Basic Auth both
+    # work, but on failure this NEVER sends WWW-Authenticate: a browser hitting a page with neither gets a
+    # plain 401 (caught by http_exc below and turned into a redirect to /login for a real page load), never
+    # the native browser Basic-Auth popup -- which is what was looping forever in Safari.
+    def web_auth(request: Request, creds: HTTPBasicCredentials | None = Depends(basic)) -> str:
+        return current_session_user(request) or ("admin" if check_creds(creds) else _unauthenticated())
+
+    def _unauthenticated():
+        raise HTTPException(401, "Please sign in")
 
     def conn():
         return db.connect(settings.db_path)
@@ -138,6 +161,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except DeviceError:
                 pass
         return {"ok": True, "duplicate": not new}
+
+    # ---- login (session cookie for the browser; see web_auth above) --------
+    @app.get("/login", response_class=HTMLResponse)
+    def ui_login_form(request: Request, next: str = "/"):
+        if current_session_user(request):
+            return RedirectResponse(next or "/", status_code=303)
+        return render(request, "login.html", error=None, next=next)
+
+    @app.post("/login", response_class=HTMLResponse)
+    def ui_login(request: Request, password: str = Form(...), next: str = Form("/")):
+        if not secrets.compare_digest(password, settings.admin_password):
+            return render(request, "login.html", error="Wrong password.", next=next)
+        token = secrets.token_urlsafe(32)
+        app.state.sessions[token] = time.time()
+        resp = RedirectResponse(next or "/", status_code=303)
+        resp.set_cookie("session", token, httponly=True, samesite="lax", max_age=SESSION_MAX_AGE)
+        return resp
+
+    @app.post("/logout")
+    def ui_logout(request: Request):
+        app.state.sessions.pop(request.cookies.get("session"), None)
+        resp = RedirectResponse("/login", status_code=303)
+        resp.delete_cookie("session")
+        return resp
 
     # ---- JSON API -----------------------------------------------------------
     api = [Depends(auth)]
@@ -237,17 +284,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             c.close()
 
-    @app.get("/", response_class=HTMLResponse, dependencies=api)
+    @app.get("/", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
     def ui_dashboard(request: Request):
         return render(request, "dashboard.html", devices=fleet(), nav_alerts=open_alert_count(), error=None)
 
-    @app.get("/fragments/fleet", response_class=HTMLResponse, dependencies=api)
+    @app.get("/fragments/fleet", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
     def ui_fleet(request: Request):
         return render(request, "_cards.html", devices=fleet())
 
-    @app.post("/ui/devices", dependencies=api)
+    @app.post("/ui/devices")
     async def ui_add(request: Request, name: str = Form(""), address: str = Form(...), token: str = Form(...),
-                     actor: str = Depends(auth)):
+                     actor: str = Depends(web_auth)):
         try:
             dev_id = await core.add_device(settings, name or None, address, token, actor)
         except DeviceError as e:
@@ -256,8 +303,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await core.poll_device(settings, dev_id)
         return RedirectResponse(f"/devices/{dev_id}", status_code=303)
 
-    @app.post("/ui/devices/{dev_id}/delete", dependencies=api)
-    def ui_delete(dev_id: int, actor: str = Depends(auth)):
+    @app.post("/ui/devices/{dev_id}/delete")
+    def ui_delete(dev_id: int, actor: str = Depends(web_auth)):
         c = conn()
         try:
             for t in ("devices WHERE id", "events WHERE device_id", "alerts WHERE device_id",
@@ -282,7 +329,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             c.close()
         return dict(dev=dev, events=events, open_alerts=open_alerts, nav_alerts=open_alert_count(), **extra)
 
-    @app.get("/devices/{dev_id}", response_class=HTMLResponse, dependencies=api)
+    @app.get("/devices/{dev_id}", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
     async def ui_device(request: Request, dev_id: int):
         try:
             schedule = json.dumps(await run(dev_id, "admin", "schedule_get", "GET", "/schedule"), indent=2)
@@ -290,7 +337,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             schedule = ""
         return render(request, "device.html", **device_ctx(dev_id, schedule=schedule, msg=None))
 
-    @app.get("/fragments/device/{dev_id}", response_class=HTMLResponse, dependencies=api)
+    @app.get("/fragments/device/{dev_id}", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
     def ui_device_fragment(request: Request, dev_id: int):
         return render(request, "_device_live.html", **device_ctx(dev_id))
 
@@ -302,17 +349,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return render(request, "_msg.html", ok=False, text=str(e.detail))
 
     @app.post("/ui/devices/{dev_id}/dispense", response_class=HTMLResponse)
-    async def ui_dispense(request: Request, dev_id: int, ml: float = Form(...), actor: str = Depends(auth)):
+    async def ui_dispense(request: Request, dev_id: int, ml: float = Form(...), actor: str = Depends(web_auth)):
         return await action_msg(request, run(dev_id, actor, "dispense", "POST", "/dispense", {"ml": ml}),
                                 f"Dispensed {ml:g} mL")
 
     @app.post("/ui/devices/{dev_id}/bottle_reset", response_class=HTMLResponse)
-    async def ui_bottle_reset(request: Request, dev_id: int, actor: str = Depends(auth)):
+    async def ui_bottle_reset(request: Request, dev_id: int, actor: str = Depends(web_auth)):
         return await action_msg(request, run(dev_id, actor, "bottle_reset", "POST", "/bottle/reset", {}),
                                 "Bottle marked full")
 
     @app.post("/ui/devices/{dev_id}/schedule", response_class=HTMLResponse)
-    async def ui_schedule(request: Request, dev_id: int, schedule: str = Form(...), actor: str = Depends(auth)):
+    async def ui_schedule(request: Request, dev_id: int, schedule: str = Form(...), actor: str = Depends(web_auth)):
         try:
             doc = json.loads(schedule)
         except ValueError as e:
@@ -320,7 +367,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await action_msg(request, run(dev_id, actor, "schedule_put", "PUT", "/schedule", doc),
                                 "Schedule saved")
 
-    @app.get("/alerts", response_class=HTMLResponse, dependencies=api)
+    @app.get("/alerts", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
     def ui_alerts(request: Request):
         return render(request, "alerts.html", nav_alerts=open_alert_count(),
                       notify_channels=notify.channels(settings.notify_cfg()), notify_limit=settings.alert_daily_limit,
@@ -328,7 +375,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                       **alert_lists())
 
     @app.post("/ui/notify/test", response_class=HTMLResponse)
-    def ui_notify_test(request: Request, actor: str = Depends(auth)):
+    def ui_notify_test(request: Request, actor: str = Depends(web_auth)):
         c = conn()
         try:
             ok, delivered = notify.send_test(settings, c)
@@ -338,7 +385,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return render(request, "_msg.html", ok=ok,
                       text=f"Sent via {', '.join(delivered)}" if ok else "No channel configured, or delivery failed")
 
-    @app.get("/alerts/fragment", response_class=HTMLResponse, dependencies=api)
+    @app.get("/alerts/fragment", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
     def ui_alerts_fragment(request: Request):
         return render(request, "_alert_lists.html", **alert_lists())
 
@@ -353,12 +400,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             c.close()
 
     @app.post("/ui/alerts/{alert_id}/ack", response_class=HTMLResponse)
-    def ui_ack(request: Request, alert_id: int, actor: str = Depends(auth)):
+    def ui_ack(request: Request, alert_id: int, actor: str = Depends(web_auth)):
         api_ack(alert_id, actor)
         return render(request, "_alert_lists.html", **alert_lists())
 
     @app.exception_handler(HTTPException)
     async def http_exc(request: Request, exc: HTTPException):
+        # A real browser page load (not htmx, not the JSON API, not a script) sends an Accept header that
+        # prefers text/html. For exactly those, an unauthenticated 401 with no WWW-Authenticate (i.e. a
+        # web_auth failure, never the API's auth failure, which always carries that header) means "no
+        # session cookie": send them to the login page instead of showing raw JSON.
+        if (exc.status_code == 401 and not (exc.headers or {}).get("WWW-Authenticate")
+                and "text/html" in request.headers.get("accept", "")):
+            return RedirectResponse(f"/login?next={request.url.path}", status_code=303)
         return JSONResponse({"error": {"message": exc.detail}}, status_code=exc.status_code, headers=exc.headers)
 
     return app

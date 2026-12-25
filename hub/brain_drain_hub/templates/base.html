@@ -44,6 +44,7 @@
   <a class="brand" href="/">brain_drain_hub</a>
   <a href="/">Fleet</a>
   <a href="/alerts">Alerts {% if nav_alerts %}<span class="badge">{{ nav_alerts }}</span>{% endif %}</a>
+  <form method="post" action="/logout" style="margin-left:auto"><button class="secondary" type="submit">Log out</button></form>
 </header>
 <main>{% block body %}{% endblock %}</main>
 </body>
