@@ -6,7 +6,8 @@ original code is reproduced.
 
 **Confidence tags:** **[FW]** read directly from the firmware (high) · **[FW+log]** firmware plus the UART boot
 log agree · **[INF]** inferred, needs a bench check · **[?]** unknown.
-Nothing here has been verified on the bench yet; `FIRMWARE_PLAN.md` Phase 0 does that safely.
+**[BENCH]** marks a fact confirmed on the bench with the bring-up probe (2026-12-24/25; see the "Bench results" notes in each
+section). Everything not tagged **[BENCH]** is still unverified on hardware.
 
 ## 1. Corrections to our starting assumptions
 
@@ -15,7 +16,7 @@ Nothing here has been verified on the bench yet; `FIRMWARE_PLAN.md` Phase 0 does
 | "ESP32" | It is an **ESP32-S2** (module **ESP32-S2-SOLO**, single-core Xtensa LX7, 4 MB flash, Wi-Fi only, no Bluetooth). Build for target `esp32s2`. |
 | "Pump motor, probably on/off" | On this PCB (6.3.0) the firmware drives the white connector as a **bidirectional pair** (H-bridge inputs INA/INB), and calls it a **valve** (Open/Close). See §4. |
 | Battery "4×AA" | Manual contradicts itself (2 AA in one place, 4 AA in another). Firmware's battery range is 2.2–3.0 V, which looks like **2×AA**. Measured: the holder is **2S2P**, 3.15 V with fresh cells, so the 3 V range is right. See §6. |
-| 2 buttons | Firmware has **two** user inputs: a wake/dispense button and a reset/factory-reset button. Which physical switch is which is unconfirmed. See §7. |
+| 2 buttons | Firmware has **two** user inputs: a wake/dispense button and a reset/factory-reset button. **[BENCH]** The main-board center button is GPIO6 and power-board SW1 is GPIO17. See §7. |
 
 ## 2. Board identification
 
@@ -47,15 +48,24 @@ Logic levels are 3.3 V. "Active" is the level the firmware treats as asserted.
 
 | GPIO | Function | Notes |
 | --- | --- | --- |
-| 40 | LED1 | Green per board; status/Wi-Fi pattern **[FW order + INF color]** |
-| 39 | LED2 | Blue per board; doses-left count and Wi-Fi pattern **[INF color]** |
-| 41 | LED3 | Amber per board; power-state LED (off/slow/fast/solid) **[INF color]** |
-| 42 | LED4 | Red; the firmware's logs call output 3 `RED_LED` **[FW]** |
+| 40 | LED1 | **Blue** **[BENCH]**; status/Wi-Fi pattern **[FW order]** |
+| 39 | LED2 | **Green** **[BENCH]**; doses-left count and Wi-Fi pattern **[FW order]** |
+| 41 | LED3 | **Amber/yellow** **[BENCH]**; power-state LED (off/slow/fast/solid) **[FW order]** |
+| 42 | LED4 | **Red** **[BENCH]**; the firmware's logs call output 3 `RED_LED` **[FW]** |
 | 9 | **INA1** → motor/valve driver input A | "Open" drive **[FW]** |
 | 10 | **INB1** → motor/valve driver input B | "Close" drive **[FW]** |
 | 15, 2 | Declared outputs, not used by any code path we found | Leave alone until traced **[?]** |
 
-LED colors follow the order output0..3 = LED1..4, plus the confirmed red on output 3. A one-minute blink test settles it.
+**Bench results (LEDs):** driving each GPIO HIGH lights its LED, so they are active-high. Observed colors in order GPIO40, 39,
+41, 42: blue, green, amber/yellow, red. The first two are the reverse of our earlier guess; the new firmware defines GPIO40 as
+blue and GPIO39 as green.
+
+**Bench results (inputs):** all five levels were read with the probe and its internal pull-ups on. GPIO6 (center button),
+GPIO17 (SW1) and GPIO13 (bottle) read HIGH at idle and go LOW when actuated, so they are active-low as in the firmware
+**[BENCH]**. GPIO7 (float) reads HIGH at idle with no float plugged in **[BENCH]**; its LOW-when-flooded polarity and GPIO16
+(HIGH with the 24 VAC adapter) still need a test with 24 VAC and a float. GPIO19/20 read HIGH, HIGH (PCB variant 3) **[BENCH]**.
+Caveat for any future code: configuring GPIO1..8 as ADC channels switches those pads to analog mode and disables the digital
+input and pull-up, so GPIO6 and GPIO7 must not be configured for ADC.
 
 ### Not used by the firmware
 `ADC_CUR` (current sense) exists on the board but the firmware only configures ADC1 channel 7. Its GPIO is unknown **[?]**;
@@ -76,6 +86,18 @@ How the stock firmware dispenses on PCB variant 3 **[FW]**:
 A boot-time **Close** is issued before anything else, and a "finalize pending close" routine waits for both inputs low.
 The output engine runs every 10 FreeRTOS ticks; assuming the usual 100 Hz tick that is **100 ms**, so each drive pulse is about
 **500 ms** **[INF on tick rate]**.
+
+**Bench results (valve):** the white connector drives a small DC motor that turns a cam in a slotted yoke inside a plastic
+manifold (photos in the working folder). 500 ms pulses behaved as follows **[BENCH]**:
+
+- **A (GPIO9, firmware "Open")**: pulls the plunger fully in and holds; a repeat A does nothing (end stop).
+- **B (GPIO10, firmware "Close")**: the plunger travels in and out with several audible clicks, every time.
+- A and B alternated (B, A, B, A) as expected.
+
+Which plunger position is open could not be shown with air: air passed in both states, because the bottle's weight on top of
+the manifold is part of the sealing. **Decision: the stock firmware is the source of truth (A = open, B = close).** The final
+confirmation is the last test, with the unit assembled and a bottle fitted. The "pumping" motion on B is most likely the cam
+completing a stroke, and the stock firmware has no pump or stroke logic.
 
 Interpretation: a *pulse-in-one-direction-to-open, pulse-in-the-other-to-close* scheme means the load is most likely a
 **motorized or latching valve** (or a motor that travels to end stops), not a pump that runs while energized. The
@@ -122,21 +144,22 @@ feature; the factory default is **disabled (0)** in the config we dumped, so ena
   holder plugged in. That matches the stock firmware's 2200–3000 mV (2×AA-equivalent) range; the "4×AA" holder simply gives
   3 V with twice the capacity. (An earlier 1.6 V reading at the holder's plug is unexplained and superseded; the top contacts
   are hidden, so the plate-to-wire assumptions from continuity checks were wrong.)
-  Still open: confirm the real GPIO8 divider ratio with the probe's `adc` command against the meter. Alkaline cells are
-  ~1.5 V fresh, ~1.0 V empty; the curve is steep, so use thresholds, not a precise percent.
+  **Bench result (divider)**: the probe's `adc` command read GPIO8 as a steady 3410 counts = **1052 mV** (13-bit, 12 dB,
+  curve-fit calibration) while the meter read **3.12 V** at the battery. The divider ratio is therefore **about 2.97, i.e.
+  3:1** (a 3.15 V reading earlier gives 2.99), not the 2.37 in the stock code **[BENCH]**. The new firmware should use 3.0
+  with its own calibration. Alkaline cells are ~1.5 V fresh, ~1.0 V empty; the curve is steep, so use thresholds, not a
+  precise percent.
 
 ## 7. Buttons
 
 | Button | GPIO | Behavior in stock firmware |
 | --- | --- | --- |
 | **User/wake** | 6 | Wakes from deep sleep. Press: clears the "doses left" LED display. A press held past the configured threshold triggers a manual dispense (when the device is registered/ready; thresholds are in 0.1 s units, ~1–3 s); the button also drives a doses-left LED display and a "go to sleep" action via click-count events whose exact mapping is not fully resolved. **Held while GPIO17 is pressed → factory test mode.** |
-| **Reset (SW1?)** | 17 | Short press (release before 5 s) → immediate reboot. Hold **5 s** → "restore factory default config" (wipes Wi-Fi, registration, dose counters, bottle state) then reboot. |
+| **Reset (power-board SW1)** | 17 | Short press (release before 5 s) → immediate reboot. Hold **5 s** → "restore factory default config" (wipes Wi-Fi, registration, dose counters, bottle state) then reboot. |
 
-The firmware's own labels settle *what each GPIO does*, but **not which physical switch is wired to which GPIO**. The power-board `SW1`
-(your diagnostic sheet) shares the 4-wire connector with `KEY`; the main-board center button is the other candidate. Our answer to
-"what does SW1 do" is therefore: **it is one of GPIO6 (wake/dispense) or GPIO17 (reset/factory reset)** — Phase 0's pin probe
-resolves it by pressing each switch and watching which GPIO toggles. `iFLO_PRO_SW1_Diagnostic_Procedure.pdf` section 1/2 measurements
-(KEY→GND resistance with SW1 pressed) will agree.
+**Bench results (buttons) [BENCH]:** the main-board center button is **GPIO6** (user/wake/dispense) and the power-board
+**SW1 is GPIO17** (reset/factory reset). Both are active-low
+with the internal pull-up. Pressing the center button for 2 s produced LOW at 15249 ms and HIGH at 17379 ms in the probe log.
 
 ## 8. Test mode (for completeness)
 
@@ -158,10 +181,11 @@ doses-from-cloud timing tables. The new firmware replaces them (see `FIRMWARE_PL
 
 ## 11. Open items
 
-1. Which switch is on GPIO6 vs GPIO17 (SW1 question) — Phase 0.
-2. Motor vs. latching valve behavior and real pulse width — Phase 0 scope on OUTA1/OUTB1 or meter + `ADC_CUR`.
-3. GPIO of `ADC_CUR` — Phase 0 ADC scan.
-4. Real battery divider (pack is 3.15 V, 2S2P, see §6) — compare `adc` on GPIO8 against the meter.
+1. ~~Which switch is on GPIO6 vs GPIO17~~ — **resolved [BENCH]**: center button = GPIO6, SW1 = GPIO17 (§7).
+2. Valve behavior: motor with cam confirmed, A = open and B = close per firmware; real pulse width, polarity across the white
+   connector and the open/closed plunger position are not yet measured. Final check is the assembled unit with a bottle.
+3. GPIO of `ADC_CUR` — Phase 0 ADC scan (probe `curch`), not yet done.
+4. ~~Real battery divider~~ — **resolved [BENCH]**: about 3:1 (§6).
 5. Identity of U1 (marking removed) — determines PWM/speed feasibility.
 6. GPIO15 and GPIO2 purpose — trace on the board.
 7. FCC external/internal photos and the schematic references have not been mined yet; the internal-photo PDF may show U1 and

@@ -60,8 +60,8 @@ static void adc_setup(void)
 {
     adc_oneshot_unit_init_cfg_t u = { .unit_id = ADC_UNIT_1 };
     ESP_ERROR_CHECK(adc_oneshot_new_unit(&u, &s_adc));
-    adc_oneshot_chan_cfg_t c = { .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_13 };
-    for (int ch = 0; ch <= 7; ch++) ESP_ERROR_CHECK(adc_oneshot_config_channel(s_adc, ch, &c));
+    /* Channels are NOT configured here. Configuring a channel switches its pad to analog mode, which disables the
+       digital input and pull-up: configuring GPIO6/GPIO7 at boot made the button and float inputs read LOW forever. */
 #if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
     adc_cali_curve_fitting_config_t cc = { .unit_id = ADC_UNIT_1, .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_13 };
     s_cali_ok = adc_cali_create_scheme_curve_fitting(&cc, &s_cali) == ESP_OK;
@@ -75,11 +75,21 @@ static void adc_setup(void)
 static int adc_read_gpio(int gpio, int *mv)
 {
     if (gpio < 1 || gpio > 8) { *mv = -1; return -1; }
-    int ch = gpio - 1, sum = 0, raw;
-    for (int i = 0; i < 16; i++) {
-        if (adc_oneshot_read(s_adc, ch, &raw) != ESP_OK) { *mv = -1; return -1; }
+    int ch = gpio - 1, sum = 0, raw = 0;
+    adc_oneshot_chan_cfg_t c = { .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_13 };
+    bool ok = adc_oneshot_config_channel(s_adc, ch, &c) == ESP_OK;   /* pad goes analog only for the read */
+    for (int i = 0; ok && i < 16; i++) {
+        if (adc_oneshot_read(s_adc, ch, &raw) != ESP_OK) ok = false;
         sum += raw;
     }
+    /* Give a watched digital input its pull-up back so the read does not blind the input watcher. */
+    for (size_t i = 0; i < N_IN; i++) {
+        if (INPUTS[i].gpio == gpio) {
+            gpio_config_t in = { .pin_bit_mask = 1ULL << gpio, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE };
+            gpio_config(&in);
+        }
+    }
+    if (!ok) { *mv = -1; return -1; }
     raw = sum / 16;
     *mv = -1;
     if (s_cali_ok) adc_cali_raw_to_voltage(s_cali, raw, mv);
