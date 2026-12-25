@@ -59,8 +59,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.sessions = {}            # cookie value -> created (epoch); in-memory, a restart logs everyone out
     SESSION_MAX_AGE = 30 * 86400
 
+    ADMIN_PW_KEY = "admin_password_override"
+
+    def current_admin_password() -> str:
+        """The live admin password: a dashboard-set override (kv table) if one exists, else the
+        HUB_ADMIN_PASSWORD env value. Checking the kv table means a password change here takes
+        effect immediately, with no service restart and no edit to the env file."""
+        c = conn()
+        try:
+            return db.kv_get(c, ADMIN_PW_KEY) or settings.admin_password
+        finally:
+            c.close()
+
     def check_creds(creds: HTTPBasicCredentials | None) -> bool:
-        return bool(creds) and secrets.compare_digest(creds.username, "admin") and secrets.compare_digest(creds.password, settings.admin_password)
+        return bool(creds) and secrets.compare_digest(creds.username, "admin") and secrets.compare_digest(creds.password, current_admin_password())
 
     def current_session_user(request: Request) -> str | None:
         token = request.cookies.get("session")
@@ -171,7 +183,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/login", response_class=HTMLResponse)
     def ui_login(request: Request, password: str = Form(...), next: str = Form("/")):
-        if not secrets.compare_digest(password, settings.admin_password):
+        if not secrets.compare_digest(password, current_admin_password()):
             return render(request, "login.html", error="Wrong password.", next=next)
         token = secrets.token_urlsafe(32)
         app.state.sessions[token] = time.time()
@@ -185,6 +197,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         resp = RedirectResponse("/login", status_code=303)
         resp.delete_cookie("session")
         return resp
+
+    # ---- administration -----------------------------------------------------
+    @app.get("/admin", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+    def ui_admin(request: Request):
+        return render(request, "admin.html", nav_alerts=open_alert_count(), error=None, ok=None)
+
+    @app.post("/ui/admin/password", response_class=HTMLResponse)
+    def ui_admin_password(request: Request, actor: str = Depends(web_auth),
+                           current: str = Form(...), new: str = Form(...), confirm: str = Form(...)):
+        def again(error):
+            return render(request, "admin.html", nav_alerts=open_alert_count(), error=error, ok=None)
+        if not secrets.compare_digest(current, current_admin_password()):
+            return again("Current password is wrong.")
+        if new != confirm:
+            return again("New password and confirmation don't match.")
+        if len(new) < 8:
+            return again("New password must be at least 8 characters.")
+        c = conn()
+        try:
+            db.kv_set(c, ADMIN_PW_KEY, new)
+            c.commit()
+        finally:
+            c.close()
+        # This browser's own session stays valid; every other signed-in session (and any script
+        # still using the old Basic Auth password) will need the new one on its next request.
+        return render(request, "admin.html", nav_alerts=open_alert_count(), error=None,
+                       ok="Password changed. Update any saved scripts or bookmarks that use Basic Auth.")
 
     # ---- JSON API -----------------------------------------------------------
     api = [Depends(auth)]

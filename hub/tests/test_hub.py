@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import html
 import json
 import sqlite3
@@ -65,6 +66,45 @@ def test_login_page_and_session_cookie(client, settings):
     out = anon.post("/logout", follow_redirects=False)
     assert out.status_code == 303 and out.headers["location"] == "/login"
     assert anon.get("/").status_code == 401
+
+
+# ---- administration: change the dashboard/API password --------------------
+
+def test_admin_password_change_requires_current_password(client):
+    assert "Administration" in client.get("/").text
+    page = client.get("/admin")
+    assert page.status_code == 200 and "Change dashboard password" in page.text
+    bad = client.post("/ui/admin/password", data={"current": "wrong", "new": "newpass1", "confirm": "newpass1"})
+    assert bad.status_code == 200 and "Current password is wrong" in bad.text
+    # old password still works -- nothing changed
+    assert client.get("/api/v1/devices").status_code == 200
+
+
+def test_admin_password_change_rejects_mismatch_and_short(client):
+    r = client.post("/ui/admin/password", data={"current": "pw", "new": "abc123xy", "confirm": "different"})
+    assert "match" in r.text
+    r = client.post("/ui/admin/password", data={"current": "pw", "new": "short", "confirm": "short"})
+    assert "at least 8" in r.text
+
+
+def test_admin_password_change_takes_effect_immediately(client, settings):
+    # a session-cookie browser, logged in with the old password, changes it
+    browser = TestClient(client.app)
+    browser.post("/login", data={"password": "pw", "next": "/"})
+    r = browser.post("/ui/admin/password", data={"current": "pw", "new": "newpass1", "confirm": "newpass1"})
+    assert r.status_code == 200 and "Password changed" in r.text
+    # that browser's own cookie session stays valid without re-entering anything
+    assert browser.get("/").status_code == 200
+    # a client still using Basic Auth with the old password is now rejected
+    assert client.get("/api/v1/devices").status_code == 401
+    # the API's Basic Auth works again once it uses the new password
+    anon = TestClient(client.app)
+    anon.headers["Authorization"] = "Basic " + base64.b64encode(b"admin:newpass1").decode()
+    assert anon.get("/api/v1/devices").status_code == 200
+    # and a fresh browser login needs the new password too
+    fresh = TestClient(client.app)
+    assert "Wrong password" in fresh.post("/login", data={"password": "pw", "next": "/"}).text
+    assert fresh.post("/login", data={"password": "newpass1", "next": "/"}, follow_redirects=False).status_code == 303
 
 
 # ---- webhook: HMAC + dedupe ----------------------------------------------
