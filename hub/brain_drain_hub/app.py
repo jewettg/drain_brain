@@ -11,7 +11,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import alerts, core, db
+from . import alerts, core, db, notify
 from .config import Settings
 from .core import DeviceError, SIG_HEADER
 
@@ -121,8 +121,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if dev["uid"] and ev.get("device_id") not in (None, dev["uid"]):
                 raise HTTPException(400, "device_id mismatch")
             prev_seq = dev["last_seq"]
-            new = core.ingest_event(c, device_id, ev)
-            core.touch_seen(c, device_id)
+            new = core.ingest_event(settings, c, device_id, ev)
+            core.touch_seen(settings, c, device_id)
             c.commit()
         finally:
             c.close()
@@ -196,6 +196,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return [dict(r) for r in c.execute("SELECT * FROM alerts WHERE state=? ORDER BY id DESC", (state,))]
         finally:
             c.close()
+
+    @app.get("/api/v1/notify/config", dependencies=api)
+    def api_notify_config():
+        """What's configured, with no secrets: lets the dashboard show "notifications are/aren't set up"."""
+        return {"channels": notify.channels(settings.notify_cfg()), "daily_limit": settings.alert_daily_limit,
+                "min_gap_minutes": settings.alert_min_gap_minutes, "heartbeat_configured": bool(settings.heartbeat_url)}
+
+    @app.post("/api/v1/notify/test", dependencies=api)
+    def api_notify_test():
+        c = conn()
+        try:
+            ok, delivered = notify.send_test(settings, c)
+            c.commit()
+        finally:
+            c.close()
+        if not ok:
+            raise HTTPException(409, "no channel configured, or delivery failed (check the hub's logs)")
+        return {"delivered": delivered}
 
     @app.post("/api/v1/alerts/{alert_id}/ack")
     def api_ack(alert_id: int, actor: str = Depends(auth)):
@@ -302,7 +320,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/alerts", response_class=HTMLResponse, dependencies=api)
     def ui_alerts(request: Request):
-        return render(request, "alerts.html", nav_alerts=open_alert_count(), **alert_lists())
+        return render(request, "alerts.html", nav_alerts=open_alert_count(),
+                      notify_channels=notify.channels(settings.notify_cfg()), notify_limit=settings.alert_daily_limit,
+                      notify_gap=settings.alert_min_gap_minutes, notify_heartbeat=bool(settings.heartbeat_url),
+                      **alert_lists())
+
+    @app.post("/ui/notify/test", response_class=HTMLResponse)
+    def ui_notify_test(request: Request, actor: str = Depends(auth)):
+        c = conn()
+        try:
+            ok, delivered = notify.send_test(settings, c)
+            c.commit()
+        finally:
+            c.close()
+        return render(request, "_msg.html", ok=ok,
+                      text=f"Sent via {', '.join(delivered)}" if ok else "No channel configured, or delivery failed")
 
     @app.get("/alerts/fragment", response_class=HTMLResponse, dependencies=api)
     def ui_alerts_fragment(request: Request):

@@ -5,7 +5,7 @@ a bottle model, fault injection, and HMAC-signed webhooks.
     python tools/sim_device.py --port 9001 --token secret1 --name "Lab A" --hook-url http://127.0.0.1:8000/hook/1
 
 Fault injection (bearer auth): POST /sim/fault {"fault": "float_alarm|float_dry|power_lost|power_restored|
-bottle_removed|bottle_inserted|battery_low"}
+bottle_removed|bottle_inserted|battery_low|missed_dose|missed_dose_cleared"}
 """
 import argparse
 import hashlib
@@ -36,6 +36,7 @@ class Sim:
         self.events: list[dict] = []
         self.power, self.battery_pct, self.power_lost_at = "adapter", 100, None
         self.float_state, self.float_wet = "ok", False
+        self.missed_dose, self.missed_detail = False, {}
         self.bottle = {"capacity_ml": 500.0, "remaining_ml": 500.0, "present": True}
         self.config = {"name": name, "tz": "UTC", "flow_ml_per_s": 2.5, "bottle_low_percent": 15,
                        "webhooks": list(hook_urls or [])}
@@ -96,11 +97,14 @@ class Sim:
 
     def status(self) -> dict:
         with self.lock:
-            return {"power": self.power, "battery_pct": self.battery_pct,
-                    "bottle": {**self.bottle, "pct": self.bottle_pct()},
-                    "float": self.float_state, "motor": "idle", "mode": "normal", "faults": [],
-                    "time_valid": True, "uptime_s": int(time.time() - self.t0), "ip": "127.0.0.1", "rssi": -55,
-                    "event_seq": self.seq}
+            st = {"power": self.power, "battery_pct": self.battery_pct,
+                  "bottle": {**self.bottle, "pct": self.bottle_pct()},
+                  "float": self.float_state, "motor": "idle", "mode": "normal", "faults": [],
+                  "time_valid": True, "uptime_s": int(time.time() - self.t0), "ip": "127.0.0.1", "rssi": -55,
+                  "event_seq": self.seq, "missed_dose": self.missed_dose}
+            if self.missed_dose:
+                st["missed_dose_detail"] = dict(self.missed_detail)
+            return st
 
     def dispense(self, body: dict) -> dict:
         with self.lock:
@@ -157,6 +161,13 @@ class Sim:
             elif name == "battery_low":
                 self.battery_pct = 15
                 self.emit("battery_low", {"pct": 15})
+            elif name == "missed_dose":
+                self.missed_dose = True
+                self.missed_detail = {"reason": "missed", "entry": 1, "late_s": 999}
+                self.emit("dispense_skipped", self.missed_detail)
+            elif name == "missed_dose_cleared":
+                self.missed_dose, self.missed_detail = False, {}
+                self.emit("missed_dose_cleared")
             else:
                 raise ApiError(400, "bad_request", f"unknown fault {name}")
 

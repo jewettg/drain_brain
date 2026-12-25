@@ -7,7 +7,7 @@ import sqlite3
 
 import httpx
 
-from . import alerts, crypto
+from . import alerts, crypto, notify
 from .config import Settings
 from .db import connect, now
 
@@ -85,7 +85,7 @@ async def add_device(settings: Settings, name: str | None, address: str, token: 
 
 # ---- event ingest ---------------------------------------------------------
 
-def ingest_event(conn: sqlite3.Connection, dev_id: int, ev: dict) -> bool:
+def ingest_event(settings: Settings, conn: sqlite3.Connection, dev_id: int, ev: dict) -> bool:
     """Store an event, deduplicating on (device_id, seq). Returns True if new."""
     seq = int(ev["seq"])
     ts = int(ev.get("time") or now())
@@ -93,14 +93,16 @@ def ingest_event(conn: sqlite3.Connection, dev_id: int, ev: dict) -> bool:
                        (dev_id, seq, ts, str(ev["type"]), json.dumps(ev.get("data") or {})))
     if cur.rowcount == 0:
         return False
-    alerts.apply_event(conn, dev_id, ev["type"], ts)
+    changes = alerts.apply_event(conn, dev_id, ev["type"], ev.get("data") or {}, ts)
+    notify.dispatch(settings, conn, dev_id, changes)
     conn.execute("UPDATE devices SET last_seq=MAX(last_seq,?) WHERE id=?", (seq, dev_id))
     return True
 
 
-def touch_seen(conn: sqlite3.Connection, dev_id: int) -> None:
+def touch_seen(settings: Settings, conn: sqlite3.Connection, dev_id: int) -> None:
     conn.execute("UPDATE devices SET last_seen=?, online=1 WHERE id=?", (now(), dev_id))
-    alerts.close_alert(conn, dev_id, "offline")
+    if alerts.close_alert(conn, dev_id, "offline"):
+        notify.dispatch(settings, conn, dev_id, [("close", "offline", {})])
 
 
 async def backfill(settings: Settings, dev: sqlite3.Row) -> int:
@@ -111,7 +113,7 @@ async def backfill(settings: Settings, dev: sqlite3.Row) -> int:
         conn = connect(settings.db_path)
         try:
             for ev in sorted(evs, key=lambda e: e["seq"]):
-                n += ingest_event(conn, dev["id"], ev)
+                n += ingest_event(settings, conn, dev["id"], ev)
                 since = max(since, ev["seq"])
             conn.commit()
         finally:
@@ -146,8 +148,9 @@ async def poll_device(settings: Settings, dev_id: int) -> bool:
         conn.execute("UPDATE devices SET status_json=? WHERE id=?", (json.dumps(st), dev_id))
         conn.execute("INSERT INTO status_samples VALUES(?,?,?,?,?,?,?)",
                      (dev_id, now(), st.get("power"), st.get("battery_pct"), b.get("pct"), st.get("float"), st.get("mode")))
-        touch_seen(conn, dev_id)
-        alerts.reconcile_status(conn, dev_id, st)
+        touch_seen(settings, conn, dev_id)
+        changes = alerts.reconcile_status(conn, dev_id, st)
+        notify.dispatch(settings, conn, dev_id, changes)
         conn.commit()
     finally:
         conn.close()
@@ -165,6 +168,7 @@ def check_offline(settings: Settings, at: int | None = None) -> list[int]:
             if at - (d["last_seen"] or d["created"]) > limit:
                 conn.execute("UPDATE devices SET online=0 WHERE id=?", (d["id"],))
                 if alerts.open_alert(conn, d["id"], "offline", at):
+                    notify.dispatch(settings, conn, d["id"], [("open", "offline", {})])
                     out.append(d["id"])
         conn.commit()
     finally:
@@ -180,10 +184,24 @@ async def poll_all(settings: Settings) -> None:
     check_offline(settings)
 
 
+async def ping_heartbeat(settings: Settings) -> None:
+    """Best-effort ping to an outside dead-man's-switch (e.g. healthchecks.io), once per successful poll loop.
+    If the hub itself -- or the Pi it runs on, or the internet -- stops, the pings stop, and that service
+    warns you on its own after its grace period. Same role as the home Pi fleet's `home-pis` check."""
+    if not settings.heartbeat_url:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as c:
+            await c.get(settings.heartbeat_url)
+    except httpx.HTTPError:
+        pass
+
+
 async def poll_loop(settings: Settings) -> None:
     while True:
         try:
             await poll_all(settings)
+            await ping_heartbeat(settings)
         except Exception:  # keep the poller alive
             pass
         await asyncio.sleep(settings.poll_interval)

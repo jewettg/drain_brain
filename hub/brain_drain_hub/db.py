@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import time
 
@@ -24,6 +25,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, actor TEXT NOT NULL,
   device_id INTEGER, action TEXT NOT NULL, params_json TEXT, result TEXT
 );
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
@@ -43,3 +45,14 @@ def init(path: str) -> None:
 
 def now() -> int:
     return int(time.time())
+
+
+def kv_get(conn: sqlite3.Connection, key: str, default=None):
+    """A small persisted JSON blob, e.g. the notification Budget's state (so it survives a restart)."""
+    row = conn.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+    return json.loads(row["value"]) if row else default
+
+
+def kv_set(conn: sqlite3.Connection, key: str, value) -> None:
+    conn.execute("INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (key, json.dumps(value)))

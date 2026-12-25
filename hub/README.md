@@ -24,6 +24,16 @@ python3 -m venv .venv
 | `HUB_POLL_INTERVAL` | no | Seconds between `/status` polls, default 60 (0 disables). A device silent for 3 intervals is offline. |
 | `HUB_PUBLIC_URL` | no | Base URL devices use to reach the hub, e.g. `http://192.168.1.10:8000`. If set, adding a device also appends `<url>/hook/<id>` to its `webhooks` config. |
 | `HUB_HOST`, `HUB_PORT` | no | Bind address, default `127.0.0.1:8000` |
+| `HUB_ALERT_WEBHOOK` | no | A plain POST URL for push notifications, e.g. an `ntfy.sh` topic (`https://ntfy.sh/your-topic-here`). Same pattern as the home Pi fleet's alerts. |
+| `HUB_ALERT_EMAIL`, `HUB_SMTP_HOST`, `HUB_SMTP_PORT`, `HUB_SMTP_USER`, `HUB_SMTP_PASSWORD`, `HUB_SMTP_FROM`, `HUB_SMTP_TLS` | no | Email alerts instead of (or alongside) the webhook. Needs both `HUB_ALERT_EMAIL` and `HUB_SMTP_HOST` set. `HUB_SMTP_TLS` defaults on; set to `0` to disable STARTTLS. |
+| `HUB_ALERT_DAILY_LIMIT` | no | Max pushes in any 24 hours, default 20. |
+| `HUB_ALERT_MIN_GAP_MINUTES` | no | Minimum time between two pushes of the *same* alert, default 10 -- stops a flapping sensor from alerting in a loop. |
+| `HUB_HEARTBEAT_URL` | no | A dead-man's-switch ping URL (e.g. a healthchecks.io check), pinged once per successful poll loop. If the hub itself stops running, that outside service notices and alerts on its own -- the only way to be warned if the hub, its Pi, or the internet is what died. |
+
+Notifications fire for every alert the hub already tracks: float alarm, power lost, low/critical battery, low/empty bottle,
+a missed scheduled dose (logged by the device, never made up -- see `documentation/HARDWARE_MAP.md`), and a device going
+offline -- plus a "recovered" push when each one clears. Nothing is configured by default (`channels()` returns none, so
+nothing is sent); set at least `HUB_ALERT_WEBHOOK` to turn it on. Test it from the Alerts page, or `POST /api/v1/notify/test`.
 
 Run the hub: `python -m brain_drain_hub` (single worker; the poller runs in-process).
 

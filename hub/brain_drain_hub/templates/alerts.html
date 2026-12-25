@@ -1,5 +1,18 @@
 {% extends "base.html" %}
 {% block body %}
 <h2>Alerts</h2>
+<div class="panel">
+  <strong>Notifications:</strong>
+  {% if notify_channels %}
+    push via {{ notify_channels|join(", ") }} (up to {{ notify_limit }}/day, at least {{ notify_gap }} min apart)
+  {% else %}
+    <span class="muted">not configured -- set HUB_ALERT_WEBHOOK (e.g. an ntfy.sh topic) and/or
+    HUB_ALERT_EMAIL/HUB_SMTP_HOST in the hub's environment</span>
+  {% endif %}
+  {% if notify_heartbeat %}<span class="pill">heartbeat configured</span>{% endif %}
+  <form class="inline" style="margin-top:.5rem" hx-post="/ui/notify/test" hx-target="#notify-msg" hx-swap="innerHTML">
+    <button class="secondary" type="submit">Send test notification</button><span id="notify-msg"></span>
+  </form>
+</div>
 <div id="alert-lists" hx-get="/alerts/fragment" hx-trigger="every 10s" hx-swap="innerHTML">{% include "_alert_lists.html" %}</div>
 {% endblock %}

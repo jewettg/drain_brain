@@ -6,7 +6,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-from brain_drain_hub import core
+from brain_drain_hub import core, notify
 from brain_drain_hub.app import create_app
 from brain_drain_hub.db import connect
 from conftest import TOKEN, authed, free_port, wait_for
@@ -180,6 +180,91 @@ def test_offline_detection_and_recovery(client, sim, dev_id, settings):
 def test_poll_failure_when_device_down(client, sim, dev_id, settings):
     sim.stop()
     assert asyncio.run(core.poll_device(settings, dev_id)) is False
+
+
+# ---- missed dose ------------------------------------------------------------
+
+def test_missed_dose_alert_from_event_and_other_skip_reasons_ignored(client, sim, dev_id):
+    def push(seq, etype, data=None):
+        body, hdr = signed(sim, event(sim, seq, etype, data))
+        assert client.post(f"/hook/{dev_id}", content=body, headers=hdr).status_code == 200
+
+    start = sim.sim.seq
+    push(start + 1, "dispense_skipped", {"reason": "busy"})       # not a missed dose: must not alert
+    assert "missed_dose" not in alert_types(client)
+    push(start + 2, "dispense_skipped", {"reason": "missed", "entry": 3, "late_s": 500})
+    assert "missed_dose" in alert_types(client)
+    push(start + 3, "missed_dose_cleared")
+    assert "missed_dose" not in alert_types(client)
+    assert "missed_dose" in alert_types(client, "closed")
+
+
+def test_missed_dose_safety_net_from_status_poll(client, sim, dev_id, settings):
+    # Simulate the push never arriving: flip the device's own latch without emitting an event.
+    sim.sim.missed_dose, sim.sim.missed_detail = True, {"reason": "missed", "entry": 1, "late_s": 999}
+    assert asyncio.run(core.poll_device(settings, dev_id))
+    assert "missed_dose" in alert_types(client)
+    sim.sim.missed_dose = False
+    assert asyncio.run(core.poll_device(settings, dev_id))
+    assert "missed_dose" not in alert_types(client)
+
+
+# ---- notifications ----------------------------------------------------------
+
+def test_notify_not_called_when_unconfigured(client, sim, dev_id, monkeypatch):
+    calls = []
+    monkeypatch.setattr(notify, "send", lambda *a, **k: calls.append(a) or (True, ["webhook"]))
+    body, hdr = signed(sim, event(sim, sim.sim.seq + 1, "float_alarm"))
+    client.post(f"/hook/{dev_id}", content=body, headers=hdr)
+    assert calls == []   # no alert_webhook/alert_email configured in the `settings` fixture
+
+
+def test_notify_sends_on_open_and_close_and_respects_budget(client, sim, dev_id, settings, monkeypatch):
+    settings.alert_webhook = "http://example.invalid/ntfy"
+    settings.alert_min_gap_minutes = 10
+    sent = []
+    monkeypatch.setattr(notify, "send", lambda cfg, subject, body, kind="": sent.append(kind) or (True, ["webhook"]))
+
+    def push(seq, etype, data=None):
+        body_, hdr = signed(sim, event(sim, seq, etype, data))
+        assert client.post(f"/hook/{dev_id}", content=body_, headers=hdr).status_code == 200
+
+    start = sim.sim.seq
+    push(start + 1, "float_alarm")
+    push(start + 2, "dispense_skipped", {"reason": "missed", "entry": 7, "late_s": 42})
+    assert sent == ["float_alarm", "missed_dose"]
+    push(start + 3, "float_cleared")
+    assert sent == ["float_alarm", "missed_dose", "float_alarm_recovered"]
+    # a second float_alarm within the min-gap window is suppressed (anti-flap)
+    push(start + 4, "float_alarm")
+    assert sent == ["float_alarm", "missed_dose", "float_alarm_recovered"]
+    # budget state actually persisted, so it survives a hub restart
+    row = connect(settings.db_path).execute("SELECT value FROM kv WHERE key='notify_budget'").fetchone()
+    assert json.loads(row["value"])["sent"]
+
+
+def test_notify_offline_open_and_recovered(client, sim, dev_id, settings, monkeypatch):
+    settings.alert_webhook = "http://example.invalid/ntfy"
+    sent = []
+    monkeypatch.setattr(notify, "send", lambda cfg, subject, body, kind="": sent.append(kind) or (True, ["webhook"]))
+    assert core.check_offline(settings, int(time.time()) + 3 * 60 + 5) == [dev_id]
+    assert sent == ["offline"]
+    assert asyncio.run(core.poll_device(settings, dev_id))
+    assert sent == ["offline", "offline_recovered"]
+
+
+def test_notify_config_and_test_endpoints(client, settings, monkeypatch):
+    assert client.get("/api/v1/notify/config").json() == {
+        "channels": [], "daily_limit": settings.alert_daily_limit,
+        "min_gap_minutes": settings.alert_min_gap_minutes, "heartbeat_configured": False}
+    assert client.post("/api/v1/notify/test").status_code == 409
+    settings.alert_webhook = "http://example.invalid/ntfy"
+    monkeypatch.setattr(notify, "send", lambda *a, **k: (True, ["webhook"]))
+    assert client.get("/api/v1/notify/config").json()["channels"] == ["webhook"]
+    r = client.post("/api/v1/notify/test")
+    assert r.status_code == 200 and r.json()["delivered"] == ["webhook"]
+    assert "Sent via webhook" in client.post("/ui/notify/test").text
+    assert "Notifications" in client.get("/alerts").text
 
 
 # ---- end to end: simulator pushes webhooks to a live hub --------------------
