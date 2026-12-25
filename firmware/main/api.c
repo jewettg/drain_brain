@@ -228,6 +228,13 @@ static esp_err_t h_status(httpd_req_t *r)
     cJSON_AddStringToObject(bo, "state", bottle_state_name(db_bottle_state(b)));
     cJSON_AddStringToObject(o, "float", s.float_latched ? "alarm" : "ok");
     cJSON_AddBoolToObject(o, "float_wet_now", s.flooded);
+    cJSON_AddBoolToObject(o, "missed_dose", s.missed_dose);
+    if (s.missed_dose) {
+        cJSON *m = cJSON_AddObjectToObject(o, "missed_dose_detail");
+        cJSON_AddNumberToObject(m, "entry", s.missed_entry);
+        cJSON_AddNumberToObject(m, "late_s", (double)s.missed_late_s);
+        cJSON_AddNumberToObject(m, "scheduled_for", (double)s.missed_when);
+    }
     cJSON_AddStringToObject(o, "motor", s.dispensing ? "running" : "idle");
     cJSON_AddStringToObject(o, "mode", s.float_latched ? "flood" : (!b->present ? "no_bottle" : (!s.ext_power ? "on_battery" : "normal")));
     cJSON_AddNumberToObject(o, "uptime_s", (double)s.uptime_s);
@@ -256,25 +263,24 @@ static cJSON *config_json(void)
     cJSON_AddNumberToObject(o, "battery_floor_pct", c->batt_floor_pct);
     cJSON_AddNumberToObject(o, "capacity_ml", b->capacity_ml);
     cJSON_AddNumberToObject(o, "flow_ml_per_s", b->flow_ml_s_100);
+    cJSON_AddNumberToObject(o, "flow_ml_per_s_50", b->flow_ml_s_50);
+    cJSON_AddNumberToObject(o, "flow_ml_per_s_10", b->flow_ml_s_10);
     cJSON_AddNumberToObject(o, "low_percent", b->low_percent);
     cJSON_AddNumberToObject(o, "empty_percent", b->empty_percent);
     return o;
 }
 
-static esp_err_t h_config_get(httpd_req_t *r) { REQUIRE_AUTH(r); return send_json(r, "200 OK", config_json()); }
-
-static esp_err_t h_config_put(httpd_req_t *r)
+/* Shared by PUT /config and the backup restore. Never touches `token` (the backup file never carries it,
+   so restoring one can't roll back or leak a bearer token). */
+static void apply_config_json(const cJSON *j)
 {
-    REQUIRE_AUTH(r);
-    cJSON *j = read_json(r);
-    if (!j) return send_err(r, "400 Bad Request", "bad_json", "body must be a JSON object");
+    if (!j) return;
     dbcfg_t *c = store_cfg();
     db_bottle_t *b = store_bottle();
     const char *s;
     if ((s = jstr(j, "name")) && strlen(s) < sizeof c->name) strcpy(c->name, s);
     if ((s = jstr(j, "tz")) && strlen(s) < sizeof c->tz) { strcpy(c->tz, s); app_apply_tz(); app_schedule_changed(); }
     if ((s = jstr(j, "webhook")) && strlen(s) < sizeof c->webhook) strcpy(c->webhook, s);
-    if ((s = jstr(j, "token")) && strlen(s) >= 16 && strlen(s) < sizeof c->token) strcpy(c->token, s);
     if ((s = jstr(j, "drive_mode"))) { c->act_mode = !strcmp(s, "motor_continuous"); act_set_mode(c->act_mode); }
     const cJSON *fe = cJSON_GetObjectItemCaseSensitive(j, "float_enabled");
     if (fe) c->float_enabled = cJSON_IsTrue(fe);
@@ -284,11 +290,25 @@ static esp_err_t h_config_put(httpd_req_t *r)
     if ((v = jnum(j, "battery_floor_pct", -1)) >= 0 && v <= 50) c->batt_floor_pct = v;
     if ((v = jnum(j, "capacity_ml", 0)) > 0) b->capacity_ml = v;
     if ((v = jnum(j, "flow_ml_per_s", 0)) > 0) b->flow_ml_s_100 = v;
+    if ((v = jnum(j, "flow_ml_per_s_50", -1)) >= 0) b->flow_ml_s_50 = v;
+    if ((v = jnum(j, "flow_ml_per_s_10", -1)) >= 0) b->flow_ml_s_10 = v;
     if ((v = jnum(j, "low_percent", 0)) > 0 && v < 100) b->low_percent = v;
     if ((v = jnum(j, "empty_percent", 0)) > 0 && v < 100) b->empty_percent = v;
-    cJSON_Delete(j);
     store_save_cfg();
     store_save_bottle();
+}
+
+static esp_err_t h_config_get(httpd_req_t *r) { REQUIRE_AUTH(r); return send_json(r, "200 OK", config_json()); }
+
+static esp_err_t h_config_put(httpd_req_t *r)
+{
+    REQUIRE_AUTH(r);
+    cJSON *j = read_json(r);
+    if (!j) return send_err(r, "400 Bad Request", "bad_json", "body must be a JSON object");
+    apply_config_json(j);
+    const char *s;
+    if ((s = jstr(j, "token")) && strlen(s) >= 16 && strlen(s) < sizeof store_cfg()->token) { strcpy(store_cfg()->token, s); store_save_cfg(); }
+    cJSON_Delete(j);
     return send_json(r, "200 OK", config_json());
 }
 
@@ -506,6 +526,49 @@ static esp_err_t h_float_clear(httpd_req_t *r)
     return send_json(r, "200 OK", cJSON_CreateObject());
 }
 
+static esp_err_t h_missed_dose_clear(httpd_req_t *r) { REQUIRE_AUTH(r); app_missed_dose_clear(); return send_json(r, "200 OK", cJSON_CreateObject()); }
+
+/* ---------------- backup ----------------
+ * A text (JSON) snapshot of config + bottle calibration + schedule, meant to be downloaded, kept somewhere
+ * safe, and pasted back in after a mistake or a factory reset. Deliberately excludes the Wi-Fi password and
+ * the bearer token: restoring a backup never rolls back or exposes a credential. */
+static esp_err_t h_backup_get(httpd_req_t *r)
+{
+    REQUIRE_AUTH(r);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "backup_version", 1);
+    cJSON_AddStringToObject(o, "device_id", store_device_id());
+    cJSON_AddNumberToObject(o, "exported_at", (double)time(NULL));
+    cJSON_AddItemToObject(o, "config", config_json());
+    cJSON_AddItemToObject(o, "schedule", schedule_to_json(store_schedule()));
+    return send_json(r, "200 OK", o);
+}
+
+static esp_err_t h_backup_put(httpd_req_t *r)
+{
+    REQUIRE_AUTH(r);
+    cJSON *j = read_json(r);
+    if (!j) return send_err(r, "400 Bad Request", "bad_json", "body must be a backup JSON object");
+    const cJSON *cfg = cJSON_GetObjectItemCaseSensitive(j, "config");
+    const cJSON *sched = cJSON_GetObjectItemCaseSensitive(j, "schedule");
+    if (!cJSON_IsObject(cfg) && !cJSON_IsObject(sched)) { cJSON_Delete(j); return send_err(r, "400 Bad Request", "bad_backup", "need a \"config\" and/or \"schedule\" object"); }
+    apply_config_json(cfg);
+    const char *err = NULL;
+    if (cJSON_IsObject(sched)) {
+        db_schedule_t *tmp = malloc(sizeof *tmp);
+        err = tmp ? schedule_from_json(sched, tmp) : "out of memory";
+        if (!err) { *store_schedule() = *tmp; store_save_schedule(); app_schedule_changed(); }
+        free(tmp);
+    }
+    cJSON_Delete(j);
+    if (err) return send_err(r, "400 Bad Request", "bad_schedule", err);
+    events_add("backup_restored", "{}");
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddItemToObject(o, "config", config_json());
+    cJSON_AddItemToObject(o, "schedule", schedule_to_json(store_schedule()));
+    return send_json(r, "200 OK", o);
+}
+
 /* First-time setup while the provisioning AP is up: sets Wi-Fi, token, name, tz. */
 static esp_err_t h_provision(httpd_req_t *r)
 {
@@ -598,6 +661,9 @@ void api_start(void)
         {V1 "/calibration", HTTP_POST, h_calibration},
         {V1 "/events", HTTP_GET, h_events},
         {V1 "/float/clear", HTTP_POST, h_float_clear},
+        {V1 "/missed-dose/clear", HTTP_POST, h_missed_dose_clear},
+        {V1 "/backup", HTTP_GET, h_backup_get},
+        {V1 "/backup", HTTP_PUT, h_backup_put},
         {V1 "/diagnostics", HTTP_GET, h_diag_get},
         {V1 "/diagnostics", HTTP_POST, h_diag_set},
         {V1 "/diagnostics/led", HTTP_POST, h_diag_led},

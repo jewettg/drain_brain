@@ -29,6 +29,10 @@ static float s_job_start_flow;
 static db_bottle_state_t s_last_bstate = DB_BOTTLE_MISSING;
 static volatile bool s_sched_dirty = true;
 static time_t s_outage_start;
+static bool s_missed_latched;
+static uint16_t s_missed_entry;
+static long s_missed_late_s;
+static time_t s_missed_when;
 
 #define LOCK() xSemaphoreTake(s_lock, portMAX_DELAY)
 #define UNLOCK() xSemaphoreGive(s_lock)
@@ -46,6 +50,10 @@ void app_get_state(app_state_t *s)
     LOCK();
     *s = s_st;
     s->float_latched = s_float_latched;
+    s->missed_dose = s_missed_latched;
+    s->missed_entry = s_missed_entry;
+    s->missed_late_s = s_missed_late_s;
+    s->missed_when = s_missed_when;
     UNLOCK();
     s->dispensing = act_busy();
     s->now = time(NULL);
@@ -165,6 +173,14 @@ bool app_float_clear(void)
     return true;
 }
 
+void app_missed_dose_clear(void)
+{
+    LOCK();
+    s_missed_latched = false;
+    UNLOCK();
+    evt("missed_dose_cleared", NULL);
+}
+
 /* ---- scheduler ---- */
 static time_t s_cursor;
 static db_sched_run_t s_next;
@@ -195,6 +211,12 @@ static void scheduler_tick(void)
      * logged as missed and never run late. `late` beyond normal scheduler jitter (120 s) means the device
      * was not running at the scheduled time. */
     if (late > 120) {
+        LOCK();
+        s_missed_latched = true;
+        s_missed_entry = run.entry_id;
+        s_missed_late_s = late;
+        s_missed_when = run.when;
+        UNLOCK();
         evt("dispense_skipped", "{\"reason\":\"missed\",\"entry\":%u,\"late_s\":%ld}", run.entry_id, late);
         return;
     }
@@ -235,7 +257,8 @@ static void led_tick(void)
     dbh_led(1, net_connected() ? LED_ON : (net_provisioning() ? LED_FAST : LED_SLOW)); /* LED2 blue */
     dbh_led(2, s.ext_power ? LED_ON : LED_OFF);                                    /* LED3 amber: off on battery */
     led_mode_t red = LED_OFF;
-    if (s.float_latched) red = LED_SLOW;
+    if (s.float_latched) red = LED_SLOW;                 /* flood: most urgent */
+    else if (s.missed_dose) red = LED_DOUBLE;             /* missed dose: needs a look, not an emergency */
     else if (!s.bottle_present) red = LED_FAST;
     dbh_led(3, red);                                                               /* LED4 red */
 }

@@ -21,6 +21,8 @@ textarea{font-family:ui-monospace,monospace;font-size:12px;min-height:200px}#msg
 .hidden{display:none}
 </style></head><body>
 <header><h1 id="title">drain_brain</h1><span id="conn" class="warn">connecting…</span></header>
+<div id="alertbar" class="hidden" style="background:var(--bad);color:#fff;padding:10px 16px;display:flex;justify-content:center;gap:14px;align-items:center;flex-wrap:wrap">
+ <span id="alerttxt"></span><button class="sec" style="color:var(--bad)" onclick="ackMissedDose()">Acknowledge</button></div>
 <main>
 <section id="setup" class="card hidden"><h2>First-time setup</h2>
  <p>Choose the Wi-Fi network this device should join, and set an API token (16+ characters; keep it, scripts and the hub need it).</p>
@@ -52,6 +54,9 @@ textarea{font-family:ui-monospace,monospace;font-size:12px;min-height:200px}#msg
   <h2>Switches &amp; sensors</h2><div class="grid" id="diaginputs"></div>
  </div></section>
 <section class="card"><h2>Events</h2><table id="events"></table></section>
+<section class="card"><h2>Backup</h2>
+ <p style="color:var(--mut);font-size:12px">A text (JSON) snapshot of settings, calibration and the schedule. Keep the file somewhere safe; restoring one does not touch Wi-Fi or the API token. Factory reset no longer erases the schedule or calibration, but a backup still gives you an exact way back after any change.</p>
+ <div class="row"><button class="sec" onclick="downloadBackup()">Download backup</button><button class="sec" onclick="$('restoreFile').click()">Restore from file…</button><input id="restoreFile" type="file" accept="application/json" class="hidden" onchange="restoreBackupFile(event)"></div></section>
 <section class="card"><h2>Settings</h2><div class="grid">
  <div><label>Name</label><input id="f_name"></div><div><label>Time zone</label><select id="f_tz"></select></div>
  <div><label>Drive mode</label><select id="f_mode"><option value="pulse_valve">pulse_valve</option><option value="motor_continuous">motor_continuous</option></select></div>
@@ -88,6 +93,7 @@ async function refresh(){
   kv('Float',s.float=='ok'?'Dry':'FLOOD',s.float=='ok'?'ok':'bad')+kv('Bottle',s.bottle.present?s.bottle.state:'missing',s.bottle.present&&s.bottle.state!='empty'?(s.bottle.state=='low'?'warn':'ok'):'bad')+
   kv('Motor',s.motor)+kv('Mode',s.mode)+kv('Wi-Fi',s.rssi+' dBm')+kv('IP',s.ip)+kv('Clock',s.time_valid?new Date(s.time*1000).toLocaleString():'not set','')+kv('Uptime',Math.round(s.uptime_s/60)+' min');
  $('bbar').style.width=s.bottle.pct+'%';$('btxt').textContent=`${s.bottle.remaining_ml.toFixed(0)} of ${s.bottle.capacity_ml.toFixed(0)} mL (${s.bottle.pct.toFixed(0)}%)`;
+ showMissedDose(s.missed_dose,s.missed_dose_detail);
  api('/events?since='+Math.max(0,s.event_seq-15)).then(e=>{$('events').innerHTML='<tr><th>#</th><th>time</th><th>event</th><th>data</th></tr>'+e.events.reverse().map(x=>`<tr><td>${x.seq}</td><td>${x.time_valid?new Date(x.time*1000).toLocaleString():'(clock not set)'}</td><td>${x.type}</td><td>${JSON.stringify(x.data)}</td></tr>`).join('')});
  api('/schedule/next').then(n=>{$('next').innerHTML='<tr><th>local time</th><th>entry</th><th>amount</th></tr>'+n.runs.map(x=>`<tr><td>${x.local}</td><td>${x.entry}</td><td>${x.ml?x.ml+' mL':x.seconds+' s'}</td></tr>`).join('')});
  if(!cfgLoaded){cfgLoaded=true;loadCfg();loadSched();api('/diagnostics').then(d=>setDiag(d.enabled)).catch(()=>{})}}
@@ -99,6 +105,22 @@ async function saveSched(){try{await api('/schedule',{method:'PUT',body:$('sched
 function dispense(k){post('/dispense',k=='ml'?{ml:+$('d_ml').value}:{seconds:+$('d_s').value})}
 function resetBottle(){if(confirm('Mark the bottle as full?'))post('/bottle/reset')}
 function calibrate(){post('/calibration',{seconds:+$('c_s').value,measured_ml:+$('c_ml').value})}
+let notifiedMissedAt=null;
+if('Notification' in window && Notification.permission==='default') Notification.requestPermission();
+function showMissedDose(on,d){
+ $('alertbar').classList.toggle('hidden',!on);
+ if(!on){notifiedMissedAt=null;return}
+ const when=d?new Date(d.scheduled_for*1000).toLocaleString():'unknown time';
+ const txt=`Missed dose: schedule entry #${d?d.entry:'?'} was due ${when} (${d?Math.round(d.late_s):'?'}s late) — the device was likely off or rebooting. It was not made up.`;
+ $('alerttxt').textContent=txt;
+ if(d&&notifiedMissedAt!==d.scheduled_for&&'Notification' in window&&Notification.permission==='granted'){
+  notifiedMissedAt=d.scheduled_for;new Notification('drain_brain: missed dose',{body:txt})}}
+function ackMissedDose(){post('/missed-dose/clear')}
+async function downloadBackup(){try{const b=await api('/backup');const blob=new Blob([JSON.stringify(b,null,2)],{type:'application/json'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(b.device_id||'drain_brain')+'-backup.json';a.click();URL.revokeObjectURL(a.href)}catch(e){toast(e.message)}}
+async function restoreBackupFile(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;
+ if(!confirm('Restore settings and schedule from '+f.name+'? This overwrites current settings (not Wi-Fi or the API token).'))return;
+ try{const body=await f.text();await api('/backup',{method:'PUT',body});toast('Restored');refresh()}catch(e){toast(e.message)}}
 let diagOn=false,diagTimer=null;
 const LED_NAMES=['LED1 blue','LED2 green','LED3 amber','LED4 red'];
 async function toggleDiag(){try{const d=await api('/diagnostics',{method:'POST',body:JSON.stringify({enabled:!diagOn})});setDiag(d.enabled)}catch(e){toast(e.message)}}

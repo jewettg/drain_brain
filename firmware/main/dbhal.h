@@ -14,7 +14,7 @@ void dbh_init(void);                     /* GPIO, LEDs, ADC, tasks. Drive pins a
 QueueHandle_t dbh_events(void);          /* debounced logical input changes */
 dbh_inputs_t dbh_inputs(void);
 
-typedef enum { LED_OFF = 0, LED_ON, LED_SLOW, LED_FAST } led_mode_t;
+typedef enum { LED_OFF = 0, LED_ON, LED_SLOW, LED_FAST, LED_DOUBLE } led_mode_t;   /* LED_DOUBLE: two quick blinks, then a pause */
 void dbh_led(int idx /*0..3 = LED1..4*/, led_mode_t mode);
 
 typedef enum { ACT_PULSE_VALVE = 0, ACT_MOTOR = 1 } act_mode_t;

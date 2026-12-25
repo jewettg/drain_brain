@@ -67,6 +67,7 @@ static void led_task(void *arg)
             case LED_ON: on = 1; break;
             case LED_SLOW: on = (tick / 10) & 1; break;    /* 1 s period */
             case LED_FAST: on = (tick / 4) & 1; break;     /* 400 ms period */
+            case LED_DOUBLE: { uint32_t p = tick % 20; on = (p < 2) || (p >= 4 && p < 6); break; }  /* 2 blinks per 1 s */
             default: break;
             }
             gpio_set_level(LED_PIN[i], on);

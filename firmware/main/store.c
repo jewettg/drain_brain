@@ -107,8 +107,17 @@ void store_save_epoch(time_t t)
 
 void store_factory_reset(void)
 {
-    nvs_handle_t h;
-    if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) { nvs_erase_all(h); nvs_commit(h); nvs_close(h); }
+    /* Narrow on purpose: forget Wi-Fi, the API token, and the "doses used" running count, so the device
+       comes back up needing setup again, exactly as a real factory reset should. Bottle capacity/flow
+       calibration and the schedule are deliberately left alone -- wiping a hard-won flow calibration (and
+       the whole schedule) every time someone just needs to rejoin Wi-Fi would be needlessly destructive,
+       and it is NOT what the stock firmware's own "restore to factory default" did either. Use GET/PUT
+       /backup before a reset if you want a way back to the current settings too. */
+    s_cfg.token[0] = 0;
+    strcpy(s_cfg.name, "drain_brain");
+    s_bottle.remaining_ml = s_bottle.capacity_ml;
+    save_blob("cfg", &s_cfg, sizeof s_cfg);
+    save_blob("bottle", &s_bottle, sizeof s_bottle);
     esp_wifi_restore();
 }
 
