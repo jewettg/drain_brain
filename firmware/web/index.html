@@ -26,7 +26,8 @@ textarea{font-family:ui-monospace,monospace;font-size:12px;min-height:200px}#msg
 <main>
 <section id="setup" class="card hidden"><h2>First-time setup</h2>
  <p>Choose the Wi-Fi network this device should join, and set an API token (16+ characters; keep it, scripts and the hub need it).</p>
- <label>Wi-Fi network (SSID)</label><input id="s_ssid"><label>Wi-Fi password</label><input id="s_pw" type="password">
+ <label>Wi-Fi network</label><div class="row"><select id="s_ssid_pick" onchange="$('s_ssid').classList.toggle('hidden',this.value!=='__manual');if(this.value!=='__manual')$('s_ssid').value=this.value;else $('s_ssid').value=''"><option value="">Scanning…</option><option value="__manual">Type SSID manually…</option></select><button class="sec" type="button" onclick="scanWifi()">Rescan</button></div>
+ <input id="s_ssid" placeholder="SSID" class="hidden"><label>Wi-Fi password</label><input id="s_pw" type="password">
  <label>Device name</label><input id="s_name" value="drain_brain"><label>Time zone</label><select id="s_tz"></select>
  <label>API token</label><div class="row"><input id="s_tok"><button class="sec" onclick="genTok('s_tok')">Generate</button></div>
  <p><button onclick="provision()">Save and connect</button></p></section>
@@ -77,6 +78,16 @@ async function api(path,opt={}){const h={'Content-Type':'application/json'};if(t
  if(!r.ok){const e=new Error(j.error?j.error.message:r.statusText);e.status=r.status;throw e}return j}
 async function post(p,b){try{await api(p,{method:'POST',body:b?JSON.stringify(b):undefined});toast('OK');refresh()}catch(e){toast(e.message)}}
 function genTok(id){const a=new Uint8Array(16);crypto.getRandomValues(a);$(id).value=[...a].map(x=>x.toString(16).padStart(2,'0')).join('')}
+let setupShown=false;
+function bars(rssi){return rssi>=-60?'▂▄▆█':rssi>=-70?'▂▄▆':rssi>=-80?'▂▄':'▂'}
+async function scanWifi(){const sel=$('s_ssid_pick');sel.innerHTML='<option value="">Scanning…</option>';
+ try{const r=await api('/wifi/scan');sel.innerHTML='';
+  for(const n of r.networks){const o=document.createElement('option');o.value=n.ssid;
+   o.textContent=n.ssid+'  '+bars(n.rssi)+(n.secure?'':' (open)');sel.appendChild(o)}
+  const m=document.createElement('option');m.value='__manual';m.textContent='Type SSID manually…';sel.appendChild(m);
+  if(r.networks.length){sel.value=r.networks[0].ssid;$('s_ssid').value=r.networks[0].ssid;$('s_ssid').classList.add('hidden')}
+  else{sel.value='__manual';$('s_ssid').classList.remove('hidden')}
+ }catch(e){sel.innerHTML='<option value="__manual">Scan failed — type SSID manually</option>';sel.value='__manual';$('s_ssid').classList.remove('hidden')}}
 async function provision(){try{const r=await api('/provision',{method:'POST',body:JSON.stringify({ssid:$('s_ssid').value,password:$('s_pw').value,name:$('s_name').value,tz:$('s_tz').value,token:$('s_tok').value})});
  localStorage.setItem('db_tok',$('s_tok').value);alert('Saved. The device is rebooting and joining your Wi-Fi. Keep this API token: '+$('s_tok').value+'\nFind its address on your router (host '+r.device_id+').')}catch(e){toast(e.message)}}
 function login(){tok=$('tok').value;localStorage.setItem('db_tok',tok);refresh()}
@@ -84,7 +95,10 @@ function kv(l,v,c){return `<div class="kv"><b class="${c||''}">${v}</b><span>${l
 async function refresh(){
  let info;try{info=await api('/info');$('conn').textContent='online';$('conn').className='ok'}catch(e){$('conn').textContent='offline';$('conn').className='bad';return}
  $('title').textContent=info.name+' · '+info.firmware;
- $('setup').classList.toggle('hidden',!(info.provisioning||!info.token_set));
+ const showSetup=info.provisioning||!info.token_set;
+ if(showSetup&&!setupShown)scanWifi();
+ setupShown=showSetup;
+ $('setup').classList.toggle('hidden',!showSetup);
  if(!info.token_set){$('login').classList.add('hidden');$('app').style.display='none';return}
  let s;try{s=await api('/status')}catch(e){if(e.status==401){$('login').classList.remove('hidden');$('app').style.display='none'}return}
  $('login').classList.add('hidden');$('app').style.display='grid';

@@ -1,4 +1,5 @@
 #include "net.h"
+#include <stdlib.h>
 #include <string.h>
 #include "esp_event.h"
 #include "esp_log.h"
@@ -93,4 +94,34 @@ void net_set_credentials(const char *ssid, const char *pass)
     strlcpy((char *)c.sta.ssid, ssid, sizeof c.sta.ssid);
     strlcpy((char *)c.sta.password, pass, sizeof c.sta.password);
     esp_wifi_set_config(WIFI_IF_STA, &c);
+}
+
+int net_scan(net_ap_t *out, int max)
+{
+    wifi_scan_config_t sc = { .show_hidden = false };
+    if (esp_wifi_scan_start(&sc, true) != ESP_OK) return 0;   /* blocks until the scan completes */
+    uint16_t n = 0;
+    esp_wifi_scan_get_ap_num(&n);
+    if (n == 0) return 0;
+    wifi_ap_record_t *recs = calloc(n, sizeof *recs);
+    if (!recs) return 0;
+    esp_wifi_scan_get_ap_records(&n, recs);
+    int count = 0;
+    for (int i = 0; i < n && count < max; i++) {
+        const char *ssid = (const char *)recs[i].ssid;
+        if (!ssid[0]) continue;                               /* skip hidden/blank */
+        int dup = -1;
+        for (int k = 0; k < count; k++) if (strcmp(out[k].ssid, ssid) == 0) { dup = k; break; }
+        if (dup >= 0) { if (recs[i].rssi > out[dup].rssi) out[dup].rssi = recs[i].rssi; continue; }
+        strlcpy(out[count].ssid, ssid, sizeof out[count].ssid);
+        out[count].rssi = recs[i].rssi;
+        out[count].secure = recs[i].authmode != WIFI_AUTH_OPEN;
+        count++;
+    }
+    free(recs);
+    /* strongest first */
+    for (int i = 0; i < count - 1; i++)
+        for (int k = i + 1; k < count; k++)
+            if (out[k].rssi > out[i].rssi) { net_ap_t t = out[i]; out[i] = out[k]; out[k] = t; }
+    return count;
 }

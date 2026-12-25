@@ -569,6 +569,25 @@ static esp_err_t h_backup_put(httpd_req_t *r)
     return send_json(r, "200 OK", o);
 }
 
+/* Scans for nearby Wi-Fi networks. Usable during provisioning (no auth) or afterward (auth
+ * required), so the dashboard's Wi-Fi settings page can also offer a picker. */
+static esp_err_t h_wifi_scan(httpd_req_t *r)
+{
+    if (!net_provisioning()) { REQUIRE_AUTH(r); }
+    net_ap_t aps[24];
+    int n = net_scan(aps, 24);
+    cJSON *o = cJSON_CreateObject();
+    cJSON *arr = cJSON_AddArrayToObject(o, "networks");
+    for (int i = 0; i < n; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "ssid", aps[i].ssid);
+        cJSON_AddNumberToObject(e, "rssi", aps[i].rssi);
+        cJSON_AddBoolToObject(e, "secure", aps[i].secure);
+        cJSON_AddItemToArray(arr, e);
+    }
+    return send_json(r, "200 OK", o);
+}
+
 /* First-time setup while the provisioning AP is up: sets Wi-Fi, token, name, tz. */
 static esp_err_t h_provision(httpd_req_t *r)
 {
@@ -669,6 +688,7 @@ void api_start(void)
         {V1 "/diagnostics/led", HTTP_POST, h_diag_led},
         {V1 "/diagnostics/pulse", HTTP_POST, h_diag_pulse},
         {V1 "/provision", HTTP_POST, h_provision},
+        {V1 "/wifi/scan", HTTP_GET, h_wifi_scan},
         {V1 "/wifi", HTTP_PUT, h_wifi_put},
         {V1 "/reboot", HTTP_POST, h_reboot},
         {V1 "/factory-reset", HTTP_POST, h_factory},
