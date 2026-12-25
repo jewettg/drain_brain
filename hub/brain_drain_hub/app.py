@@ -52,13 +52,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.filters["ts"] = fmt_ts
-    basic = HTTPBasic()
+    # A quoted realm matters: without one, some browsers (Safari in Private Browsing, notably) never
+    # attach the credentials to the retry and loop forever reissuing the same unauthenticated request.
+    basic = HTTPBasic(realm="brain_drain_hub")
 
     # Placeholder auth: one shared admin password from env (roles/SSO come later).
     def auth(creds: HTTPBasicCredentials = Depends(basic)) -> str:
         if not (secrets.compare_digest(creds.username, "admin")
                 and secrets.compare_digest(creds.password, settings.admin_password)):
-            raise HTTPException(401, "Unauthorized", headers={"WWW-Authenticate": "Basic"})
+            raise HTTPException(401, "Unauthorized", headers={"WWW-Authenticate": 'Basic realm="brain_drain_hub"'})
         return creds.username
 
     def conn():
