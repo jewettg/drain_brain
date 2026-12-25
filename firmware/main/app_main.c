@@ -178,7 +178,7 @@ static void recompute_next(void)
 
 static void scheduler_tick(void)
 {
-    if (!time_valid()) return;
+    if (!time_valid() || dbh_diag_get()) return;   /* diagnostics owns the outputs while it's on */
     time_t now = time(NULL);
     if (s_cursor == 0) {
         time_t last = store_last_epoch();
@@ -189,9 +189,12 @@ static void scheduler_tick(void)
     if (!s_have_next || s_next.when > now) return;
     long late = (long)(now - s_next.when);
     db_sched_run_t run = s_next;
-    s_cursor = now;                      /* all other missed entries are dropped; at most one catch-up */
+    s_cursor = now;                      /* every entry still in the past after this is simply skipped */
     recompute_next();
-    if (late > 120 && store_schedule()->missed_policy == DB_MISSED_SKIP) {
+    /* No catch-up, ever: if the device was off (or asleep through an outage) when a dose was due, it is
+     * logged as missed and never run late. `late` beyond normal scheduler jitter (120 s) means the device
+     * was not running at the scheduled time. */
+    if (late > 120) {
         evt("dispense_skipped", "{\"reason\":\"missed\",\"entry\":%u,\"late_s\":%ld}", run.entry_id, late);
         return;
     }
@@ -225,6 +228,7 @@ static void battery_tick(void)
 /* ---- LEDs ---- */
 static void led_tick(void)
 {
+    if (dbh_diag_get()) return;   /* diagnostics is driving the LEDs directly; don't fight it */
     app_state_t s;
     app_get_state(&s);
     dbh_led(0, s.dispensing ? LED_FAST : LED_ON);                                   /* LED1 green */
@@ -287,8 +291,10 @@ static void held_buttons_tick(void)
     int64_t now = esp_timer_get_time() / 1000;
     if (s_user_down_ms && !s_user_fired && now - s_user_down_ms >= 1000) {
         s_user_fired = true;
-        char code[16];
-        app_dispense(0, store_cfg()->button_dose_s, "button", code, sizeof code);
+        if (!dbh_diag_get()) {   /* in diagnostics the button is just something to watch, not a trigger */
+            char code[16];
+            app_dispense(0, store_cfg()->button_dose_s, "button", code, sizeof code);
+        }
     }
     if (s_reset_down_ms && now - s_reset_down_ms >= 5000) {
         ESP_LOGW(TAG, "reset button held: factory reset");

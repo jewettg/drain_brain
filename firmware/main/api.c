@@ -125,7 +125,6 @@ static cJSON *schedule_to_json(const db_schedule_t *s)
         if (e->ml > 0) cJSON_AddNumberToObject(a, "ml", e->ml); else cJSON_AddNumberToObject(a, "seconds", e->seconds);
         cJSON_AddItemToArray(arr, x);
     }
-    cJSON_AddStringToObject(o, "missed_policy", s->missed_policy == DB_MISSED_SKIP ? "skip" : "run_once_on_boot");
     cJSON *b = cJSON_AddArrayToObject(o, "blackout");
     for (int i = 0; i < s->n_blackout; i++) {
         cJSON *x = cJSON_CreateObject();
@@ -176,8 +175,6 @@ static const char *schedule_from_json(const cJSON *o, db_schedule_t *s)
         e->ml = (float)jnum(a, "ml", 0);
         e->seconds = (float)jnum(a, "seconds", 0);
     }
-    const char *mp = jstr(o, "missed_policy");
-    s->missed_policy = mp && !strcmp(mp, "run_once_on_boot") ? DB_MISSED_RUN_ONCE_ON_BOOT : DB_MISSED_SKIP;
     const cJSON *b, *bl = cJSON_GetObjectItemCaseSensitive(o, "blackout");
     cJSON_ArrayForEach(b, bl) {
         if (s->n_blackout >= DB_SCHED_MAX_BLACKOUT) return "too many blackout ranges";
@@ -435,6 +432,73 @@ static esp_err_t h_events(httpd_req_t *r)
     return send_json(r, "200 OK", o);
 }
 
+/* ---------------- diagnostics ----------------
+ * Manual hardware test mode: toggle each LED, read raw switch state, and fire a custom-length valve pulse,
+ * without going through the scheduler/bottle/float checks. Normal operation (LEDs, scheduler, button
+ * dispense) pauses while this is on and resumes the moment it's turned off; the valve is left closed either
+ * way. Nothing here is persisted, so a reboot always comes back up with diagnostics off. */
+static esp_err_t h_diag_get(httpd_req_t *r)
+{
+    REQUIRE_AUTH(r);
+    dbh_inputs_t in = dbh_inputs();
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "enabled", dbh_diag_get());
+    cJSON *i = cJSON_AddObjectToObject(o, "inputs");
+    cJSON_AddBoolToObject(i, "user_button", in.user_pressed);
+    cJSON_AddBoolToObject(i, "reset_button", in.reset_pressed);
+    cJSON_AddBoolToObject(i, "bottle_present", in.bottle_present);
+    cJSON_AddBoolToObject(i, "flooded", in.flooded);
+    cJSON_AddBoolToObject(i, "ext_power", in.ext_power);
+    int mv = dbh_battery_pin_mv();
+    cJSON_AddNumberToObject(i, "battery_pin_mv", mv);
+    return send_json(r, "200 OK", o);
+}
+
+static esp_err_t h_diag_set(httpd_req_t *r)
+{
+    REQUIRE_AUTH(r);
+    cJSON *j = read_json(r);
+    const cJSON *en = j ? cJSON_GetObjectItemCaseSensitive(j, "enabled") : NULL;
+    bool on = en && cJSON_IsTrue(en);
+    cJSON_Delete(j);
+    dbh_diag_set(on);
+    events_add(on ? "diag_enabled" : "diag_disabled", "{}");
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "enabled", dbh_diag_get());
+    return send_json(r, "200 OK", o);
+}
+
+static esp_err_t h_diag_led(httpd_req_t *r)
+{
+    REQUIRE_AUTH(r);
+    if (!dbh_diag_get()) return send_err(r, "409 Conflict", "diag_off", "enable diagnostics first");
+    cJSON *j = read_json(r);
+    if (!j) return send_err(r, "400 Bad Request", "bad_json", "need {index: 0-3, on: bool}");
+    int idx = (int)jnum(j, "index", -1);
+    const cJSON *on = cJSON_GetObjectItemCaseSensitive(j, "on");
+    bool state = on && cJSON_IsTrue(on);
+    cJSON_Delete(j);
+    if (idx < 0 || idx > 3) return send_err(r, "400 Bad Request", "bad_index", "index must be 0-3 (LED1-4)");
+    dbh_diag_led(idx, state);
+    return send_json(r, "200 OK", cJSON_CreateObject());
+}
+
+static esp_err_t h_diag_pulse(httpd_req_t *r)
+{
+    REQUIRE_AUTH(r);
+    if (!dbh_diag_get()) return send_err(r, "409 Conflict", "diag_off", "enable diagnostics first");
+    cJSON *j = read_json(r);
+    if (!j) return send_err(r, "400 Bad Request", "bad_json", "need {output: \"a\"|\"b\", ms: 50-3000}");
+    const char *out = jstr(j, "output");
+    int ms = (int)jnum(j, "ms", 0);
+    int which = out && !strcmp(out, "b") ? 1 : 0;
+    bool bad_output = !out || (strcmp(out, "a") && strcmp(out, "b"));
+    cJSON_Delete(j);
+    if (bad_output) return send_err(r, "400 Bad Request", "bad_output", "output must be \"a\" (stock Open) or \"b\" (stock Close)");
+    if (dbh_diag_pulse(which, ms) != ESP_OK) return send_err(r, "409 Conflict", "busy", "a dispense is already running");
+    return send_json(r, "200 OK", cJSON_CreateObject());
+}
+
 static esp_err_t h_float_clear(httpd_req_t *r)
 {
     REQUIRE_AUTH(r);
@@ -534,6 +598,10 @@ void api_start(void)
         {V1 "/calibration", HTTP_POST, h_calibration},
         {V1 "/events", HTTP_GET, h_events},
         {V1 "/float/clear", HTTP_POST, h_float_clear},
+        {V1 "/diagnostics", HTTP_GET, h_diag_get},
+        {V1 "/diagnostics", HTTP_POST, h_diag_set},
+        {V1 "/diagnostics/led", HTTP_POST, h_diag_led},
+        {V1 "/diagnostics/pulse", HTTP_POST, h_diag_pulse},
         {V1 "/provision", HTTP_POST, h_provision},
         {V1 "/wifi", HTTP_PUT, h_wifi_put},
         {V1 "/reboot", HTTP_POST, h_reboot},

@@ -9,7 +9,6 @@
 #define DB_SCHED_MAX_BLACKOUT 4
 
 typedef enum { DB_SCHED_WEEKLY = 0, DB_SCHED_INTERVAL, DB_SCHED_MONTHLY, DB_SCHED_ONCE } db_sched_type_t;
-typedef enum { DB_MISSED_SKIP = 0, DB_MISSED_RUN_ONCE_ON_BOOT } db_missed_policy_t;
 
 typedef struct { uint16_t y; uint8_t m, d; } db_date_t;   /* calendar date, m=1..12, d=1..31 */
 
@@ -34,7 +33,9 @@ typedef struct {
     uint8_t n_entries;
     db_blackout_t blackout[DB_SCHED_MAX_BLACKOUT];
     uint8_t n_blackout;
-    db_missed_policy_t missed_policy;
+    /* No missed-dose policy: the device only ever dispenses at a scheduled time while it is actually
+     * running. A dose missed because the device was off (or asleep through an outage) is logged and never
+     * made up later — see app_main.c's scheduler_tick(). */
 } db_schedule_t;
 
 typedef struct { time_t when; uint16_t entry_id; float ml, seconds; } db_sched_run_t;

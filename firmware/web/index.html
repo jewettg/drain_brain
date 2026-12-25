@@ -43,6 +43,14 @@ textarea{font-family:ui-monospace,monospace;font-size:12px;min-height:200px}#msg
  <div class="row" style="margin-top:8px"><button onclick="saveSched()">Save schedule</button><button class="sec" onclick="loadSched()">Reload</button></div>
  <p style="color:var(--mut);font-size:12px">types: weekly (days: sun…sat), interval (every_days), monthly (day_of_month), once (date). amount: {"ml":n} or {"seconds":n}. Times are local to the time zone below.</p>
  <h2>Next runs</h2><table id="next"></table></section>
+<section class="card"><h2>Diagnostics</h2>
+ <p style="color:var(--mut);font-size:12px">Manual hardware test mode: toggle LEDs, read raw switches, and fire a custom-length valve pulse. Normal operation (LEDs, schedule, button dispense) pauses while this is on; it leaves the valve closed either way.</p>
+ <div class="row"><button id="diagbtn" onclick="toggleDiag()">Enable diagnostics</button></div>
+ <div id="diagpanel" class="hidden" style="margin-top:10px">
+  <h2 style="margin-top:0">LEDs</h2><div class="row" id="diagleds"></div>
+  <h2>Valve pulse</h2><div class="row"><div><label>Output</label><select id="dg_out"><option value="a">A (stock Open)</option><option value="b">B (stock Close)</option></select></div><div><label>Milliseconds (50-3000)</label><input id="dg_ms" type="number" value="500" min="50" max="3000"></div><button onclick="diagPulse()">Pulse</button></div>
+  <h2>Switches &amp; sensors</h2><div class="grid" id="diaginputs"></div>
+ </div></section>
 <section class="card"><h2>Events</h2><table id="events"></table></section>
 <section class="card"><h2>Settings</h2><div class="grid">
  <div><label>Name</label><input id="f_name"></div><div><label>Time zone</label><select id="f_tz"></select></div>
@@ -82,7 +90,7 @@ async function refresh(){
  $('bbar').style.width=s.bottle.pct+'%';$('btxt').textContent=`${s.bottle.remaining_ml.toFixed(0)} of ${s.bottle.capacity_ml.toFixed(0)} mL (${s.bottle.pct.toFixed(0)}%)`;
  api('/events?since='+Math.max(0,s.event_seq-15)).then(e=>{$('events').innerHTML='<tr><th>#</th><th>time</th><th>event</th><th>data</th></tr>'+e.events.reverse().map(x=>`<tr><td>${x.seq}</td><td>${x.time_valid?new Date(x.time*1000).toLocaleString():'(clock not set)'}</td><td>${x.type}</td><td>${JSON.stringify(x.data)}</td></tr>`).join('')});
  api('/schedule/next').then(n=>{$('next').innerHTML='<tr><th>local time</th><th>entry</th><th>amount</th></tr>'+n.runs.map(x=>`<tr><td>${x.local}</td><td>${x.entry}</td><td>${x.ml?x.ml+' mL':x.seconds+' s'}</td></tr>`).join('')});
- if(!cfgLoaded){cfgLoaded=true;loadCfg();loadSched()}}
+ if(!cfgLoaded){cfgLoaded=true;loadCfg();loadSched();api('/diagnostics').then(d=>setDiag(d.enabled)).catch(()=>{})}}
 async function loadCfg(){const c=await api('/config');$('f_name').value=c.name;$('f_tz').value=c.tz;if(![...$('f_tz').options].some(o=>o.value==c.tz))$('f_tz').add(new Option(c.tz,c.tz,true,true));
  $('f_mode').value=c.drive_mode;$('f_max').value=c.max_dispense_seconds;$('f_btn').value=c.button_dose_seconds;$('f_cap').value=c.capacity_ml;$('f_flow').value=c.flow_ml_per_s;$('f_low').value=c.low_percent;$('f_floor').value=c.battery_floor_pct;$('f_hook').value=c.webhook;$('f_float').value=String(c.float_enabled)}
 async function saveCfg(){try{await api('/config',{method:'PUT',body:JSON.stringify({name:$('f_name').value,tz:$('f_tz').value,drive_mode:$('f_mode').value,max_dispense_seconds:+$('f_max').value,button_dose_seconds:+$('f_btn').value,capacity_ml:+$('f_cap').value,flow_ml_per_s:+$('f_flow').value,low_percent:+$('f_low').value,battery_floor_pct:+$('f_floor').value,webhook:$('f_hook').value,float_enabled:$('f_float').value=='true'})});toast('Saved');refresh()}catch(e){toast(e.message)}}
@@ -91,5 +99,16 @@ async function saveSched(){try{await api('/schedule',{method:'PUT',body:$('sched
 function dispense(k){post('/dispense',k=='ml'?{ml:+$('d_ml').value}:{seconds:+$('d_s').value})}
 function resetBottle(){if(confirm('Mark the bottle as full?'))post('/bottle/reset')}
 function calibrate(){post('/calibration',{seconds:+$('c_s').value,measured_ml:+$('c_ml').value})}
+let diagOn=false,diagTimer=null;
+const LED_NAMES=['LED1 blue','LED2 green','LED3 amber','LED4 red'];
+async function toggleDiag(){try{const d=await api('/diagnostics',{method:'POST',body:JSON.stringify({enabled:!diagOn})});setDiag(d.enabled)}catch(e){toast(e.message)}}
+function setDiag(on){diagOn=on;$('diagbtn').textContent=on?'Disable diagnostics':'Enable diagnostics';$('diagbtn').className=on?'danger':'';$('diagpanel').classList.toggle('hidden',!on);
+ if(on){if(!$('diagleds').childElementCount)$('diagleds').innerHTML=LED_NAMES.map((n,i)=>`<button class="sec" onclick="diagLed(${i},true)">${n} on</button><button class="sec" onclick="diagLed(${i},false)">${n} off</button>`).join('');
+  diagTimer=setInterval(refreshDiagInputs,2000);refreshDiagInputs()}else if(diagTimer){clearInterval(diagTimer);diagTimer=null}}
+async function diagLed(i,on){try{await api('/diagnostics/led',{method:'POST',body:JSON.stringify({index:i,on})})}catch(e){toast(e.message)}}
+async function diagPulse(){try{await api('/diagnostics/pulse',{method:'POST',body:JSON.stringify({output:$('dg_out').value,ms:+$('dg_ms').value})});toast('Pulsed')}catch(e){toast(e.message)}}
+async function refreshDiagInputs(){try{const d=await api('/diagnostics');setDiag(d.enabled);if(!d.enabled)return;const i=d.inputs;
+ $('diaginputs').innerHTML=kv('User button',i.user_button?'PRESSED':'released',i.user_button?'warn':'ok')+kv('Reset button (SW1)',i.reset_button?'PRESSED':'released',i.reset_button?'warn':'ok')+
+  kv('Bottle',i.bottle_present?'present':'ejected',i.bottle_present?'ok':'warn')+kv('Float',i.flooded?'WET':'dry',i.flooded?'bad':'ok')+kv('Ext power',i.ext_power?'adapter':'battery')+kv('Battery pin',i.battery_pin_mv+' mV')}catch(e){}}
 refresh();setInterval(refresh,5000);
 </script></body></html>

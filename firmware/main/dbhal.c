@@ -91,13 +91,15 @@ float act_last_seconds(void) { return s_last_s; }
 
 static void drive_off(void) { gpio_set_level(PIN_DRV_A, 0); gpio_set_level(PIN_DRV_B, 0); }
 
-static void pulse(int pin)
+static void pulse_ms(int pin, int ms)
 {
     gpio_set_level(pin == PIN_DRV_A ? PIN_DRV_B : PIN_DRV_A, 0);
     gpio_set_level(pin, 1);
-    vTaskDelay(pdMS_TO_TICKS(ACT_PULSE_MS));
+    vTaskDelay(pdMS_TO_TICKS(ms));
     gpio_set_level(pin, 0);
 }
+
+static void pulse(int pin) { pulse_ms(pin, ACT_PULSE_MS); }
 
 void act_boot_safe(void)
 {
@@ -138,6 +140,35 @@ static void act_task(void *arg)
         s_last_s = (esp_timer_get_time() - t0) / 1e6f;
         s_busy = false;
     }
+}
+
+/* ---------- diagnostics ---------- */
+static volatile bool s_diag;
+
+bool dbh_diag_get(void) { return s_diag; }
+
+void dbh_diag_set(bool on)
+{
+    if (on == s_diag) return;
+    s_diag = on;
+    if (!on) {
+        /* Hand the outputs back in the same safe state a boot would: valve closed, LEDs released to
+           app_main.c's led_tick() (which runs again starting from the next 500 ms tick). */
+        drive_off();
+        if (!s_busy && s_mode == ACT_PULSE_VALVE) pulse(PIN_DRV_B);
+    }
+}
+
+void dbh_diag_led(int idx, bool on) { if (s_diag) dbh_led(idx, on ? LED_ON : LED_OFF); }
+
+esp_err_t dbh_diag_pulse(int which, int ms)
+{
+    if (!s_diag || s_busy) return ESP_ERR_INVALID_STATE;
+    if (ms < 50) ms = 50; else if (ms > 3000) ms = 3000;
+    s_busy = true;
+    pulse_ms(which == 0 ? PIN_DRV_A : PIN_DRV_B, ms);
+    s_busy = false;
+    return ESP_OK;
 }
 
 /* ---------- battery ---------- */

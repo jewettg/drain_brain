@@ -28,3 +28,14 @@ bool act_busy(void);
 float act_last_seconds(void);
 
 int dbh_battery_pin_mv(void);            /* averaged, -1 on error */
+
+/* ---------- diagnostics ----------
+ * While enabled, app_main.c stops driving the LEDs and the scheduler/button no longer start a real dose, so
+ * these calls have the outputs to themselves. Turning diagnostics off always leaves the valve closed, same
+ * as a normal boot. None of this is persisted: a reboot always comes back up out of diagnostics. */
+void dbh_diag_set(bool on);
+bool dbh_diag_get(void);
+void dbh_diag_led(int idx /*0..3 = LED1..4*/, bool on);
+/* which: 0 = A (stock "Open"), 1 = B (stock "Close"). ms clamped to 50..3000. ESP_ERR_INVALID_STATE if
+ * diagnostics is off or a real dispense is already running. */
+esp_err_t dbh_diag_pulse(int which, int ms);
