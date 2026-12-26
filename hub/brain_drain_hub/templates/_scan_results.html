@@ -1,0 +1,30 @@
+{% if error %}<p class="msg-err">{{ error }}</p>
+{% elif not found %}<p class="muted">No drain_brain devices found on the local network.</p>
+{% else %}
+<table>
+<tr><th>Address</th><th>Device ID</th><th>Name</th><th>Firmware</th><th>Status</th><th></th></tr>
+{% for d in found %}
+<tr>
+  <td>{{ d.address }}</td>
+  <td>{{ d.device_id }}</td>
+  <td>{{ d.name }}</td>
+  <td>{{ d.firmware }}</td>
+  <td>
+    {% if d.already_added %}<span class="pill">already added</span>
+    {% elif d.provisioning or not d.token_set %}<span class="pill warn">needs Wi-Fi setup -- open <a href="http://{{ d.address }}/" target="_blank">http://{{ d.address }}/</a></span>
+    {% else %}<span class="pill">new</span>{% endif %}
+  </td>
+  <td>
+    {% if not d.already_added and d.token_set and not d.provisioning %}
+    <form class="inline" method="post" action="/ui/devices">
+      <input type="hidden" name="address" value="{{ d.address }}">
+      <input type="hidden" name="name" value="{{ d.name }}">
+      <input name="token" type="password" placeholder="Device token" required>
+      <button>Add</button>
+    </form>
+    {% endif %}
+  </td>
+</tr>
+{% endfor %}
+</table>
+{% endif %}

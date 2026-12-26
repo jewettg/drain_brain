@@ -331,6 +331,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def ui_fleet(request: Request):
         return render(request, "_cards.html", devices=fleet())
 
+    @app.get("/ui/scan", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+    async def ui_scan(request: Request):
+        c = conn()
+        try:
+            known = {r["address"] for r in c.execute("SELECT address FROM devices")}
+        finally:
+            c.close()
+        try:
+            found = await core.scan_lan(settings, known)
+            error = None
+        except (ValueError, OSError) as e:
+            found, error = [], f"Scan failed: {e}"
+        return render(request, "_scan_results.html", found=found, error=error)
+
     @app.post("/ui/devices")
     async def ui_add(request: Request, name: str = Form(""), address: str = Form(...), token: str = Form(...),
                      actor: str = Depends(web_auth)):

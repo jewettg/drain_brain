@@ -107,6 +107,67 @@ def test_admin_password_change_takes_effect_immediately(client, settings):
     assert fresh.post("/login", data={"password": "newpass1", "next": "/"}, follow_redirects=False).status_code == 303
 
 
+# ---- LAN scan for new devices -----------------------------------------------
+
+class _FakeResp:
+    def __init__(self, status_code, payload=None):
+        self.status_code = status_code
+        self._payload = payload or {}
+
+    def json(self):
+        return self._payload
+
+
+class _FakeClient:
+    """Stands in for httpx.AsyncClient: scan_lan's own logic (filtering by device_id, sorting,
+    already_added) is what's under test, not real network I/O."""
+    REPLIES = {
+        "127.0.0.1": _FakeResp(200, {"device_id": "drain-brain-aaaa", "name": "unit-a", "firmware": "1",
+                                      "token_set": True, "provisioning": False}),
+        "127.0.0.2": _FakeResp(200, {"device_id": "drain-brain-bbbb", "name": "unit-b", "firmware": "1",
+                                      "token_set": False, "provisioning": True}),   # still in setup
+    }
+
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def get(self, url):
+        ip = url.split("//")[1].split("/")[0]
+        if ip not in self.REPLIES:
+            raise __import__("httpx").ConnectError("refused")   # most of a /30+ subnet: nothing listening
+        return self.REPLIES[ip]
+
+
+def test_scan_lan_finds_devices_by_info_footprint(monkeypatch):
+    monkeypatch.setattr(core.httpx, "AsyncClient", _FakeClient)
+    found = asyncio.run(core.scan_lan(settings=None, known_addresses={"127.0.0.1:80"}, cidr="127.0.0.0/30"))
+    assert [d["address"] for d in found] == ["127.0.0.1", "127.0.0.2"]
+    a, b = found
+    assert a["already_added"] is True and a["device_id"] == "drain-brain-aaaa"
+    assert b["already_added"] is False and b["provisioning"] is True and b["token_set"] is False
+
+
+def test_ui_scan_route_renders_add_form_for_new_unprovisioned_shows_setup_link(client, monkeypatch):
+    async def fake_scan(settings, known):
+        return [
+            {"address": "127.0.0.1", "device_id": "drain-brain-aaaa", "name": "unit-a", "firmware": "1",
+             "provisioning": False, "token_set": True, "already_added": False},
+            {"address": "127.0.0.2", "device_id": "drain-brain-bbbb", "name": "unit-b", "firmware": "1",
+             "provisioning": True, "token_set": False, "already_added": False},
+        ]
+    monkeypatch.setattr(core, "scan_lan", fake_scan)
+    r = client.get("/ui/scan")
+    assert r.status_code == 200
+    assert 'value="127.0.0.1"' in r.text and "needs Wi-Fi setup" in r.text
+    assert "http://127.0.0.2/" in r.text
+
+
 # ---- webhook: HMAC + dedupe ----------------------------------------------
 
 def test_hook_hmac_and_dedupe(client, sim, dev_id, settings):

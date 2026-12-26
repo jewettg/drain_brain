@@ -26,6 +26,9 @@ class Settings:
     # healthchecks.io (or similar) ping URL: pinged once per successful poll loop, so an outside service warns
     # you if the hub itself -- not just a device -- stops running. Same role as the home Pis' `home-pis` check.
     heartbeat_url: str = ""
+    # LAN scan (brain_drain_hub/core.py scan_lan): the CIDR to probe for new devices, e.g.
+    # "192.168.100.0/24". Empty means auto-detect the hub's own /24 at scan time.
+    scan_cidr: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -49,6 +52,7 @@ class Settings:
             alert_daily_limit=int(os.environ.get("HUB_ALERT_DAILY_LIMIT", "20")),
             alert_min_gap_minutes=int(os.environ.get("HUB_ALERT_MIN_GAP_MINUTES", "10")),
             heartbeat_url=os.environ.get("HUB_HEARTBEAT_URL", ""),
+            scan_cidr=os.environ.get("HUB_SCAN_CIDR", ""),
         )
 
     def notify_cfg(self) -> dict:

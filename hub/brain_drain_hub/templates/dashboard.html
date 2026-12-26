@@ -5,6 +5,15 @@
   {% include "_cards.html" %}
 </div>
 <div class="panel" style="margin-top:1rem">
+  <h3>Scan for devices</h3>
+  <p class="muted">Looks across the local network for drain_brain devices not yet added here --
+    useful right after flashing and Wi-Fi-provisioning a new unit.</p>
+  <form class="inline" hx-get="/ui/scan" hx-target="#scan-results" hx-indicator="#scan-spinner">
+    <button type="submit">Scan now</button><span id="scan-spinner" class="htmx-indicator muted">Scanning…</span>
+  </form>
+  <div id="scan-results" style="margin-top:.6rem"></div>
+</div>
+<div class="panel" style="margin-top:1rem">
   <h3>Add device</h3>
   {% if error %}<p class="msg-err">{{ error }}</p>{% endif %}
   <form class="inline" method="post" action="/ui/devices">

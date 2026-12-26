@@ -2,7 +2,9 @@
 import asyncio
 import hashlib
 import hmac
+import ipaddress
 import json
+import socket
 import sqlite3
 
 import httpx
@@ -56,6 +58,56 @@ def dev_token(settings: Settings, dev: sqlite3.Row) -> str:
 
 
 # ---- adding devices -------------------------------------------------------
+
+def local_subnet() -> str:
+    """The hub host's own /24, guessed from the interface it'd use to reach the internet (no
+    packet actually sent -- UDP connect() just picks a route). Used only when scan_cidr is unset."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+    finally:
+        s.close()
+    return str(ipaddress.ip_network(f"{ip}/24", strict=False))
+
+
+async def scan_lan(settings: Settings, known_addresses: set[str], cidr: str | None = None,
+                    timeout: float = 0.6, concurrency: int = 64) -> list[dict]:
+    """Probes every host in a /24 (or the given CIDR) for drain_brain's unauthenticated GET /info --
+    the same footprint a browser gets from the device's own dashboard with no token. A plain-text
+    JSON body naming the model and a device_id of the form 'drain-brain-xxxxxx' is distinctive enough
+    that nothing else on a home LAN is likely to answer the same way on port 80."""
+    net = ipaddress.ip_network(cidr or settings.scan_cidr or local_subnet(), strict=False)
+    known_ips = {a.split(":")[0] for a in known_addresses}
+    sem = asyncio.Semaphore(concurrency)
+    found: list[dict] = []
+
+    async def probe(ip: str, client: httpx.AsyncClient):
+        async with sem:
+            try:
+                r = await client.get(f"http://{ip}/api/v1/info")
+            except httpx.HTTPError:
+                return
+        if r.status_code != 200:
+            return
+        try:
+            info = r.json()
+        except ValueError:
+            return
+        if not str(info.get("device_id", "")).startswith("drain-brain"):
+            return   # not one of ours
+        found.append({
+            "address": ip, "device_id": info.get("device_id"), "name": info.get("name") or "",
+            "firmware": info.get("firmware") or "", "provisioning": bool(info.get("provisioning")),
+            "token_set": bool(info.get("token_set")), "already_added": ip in known_ips,
+        })
+
+    limits = httpx.Limits(max_connections=concurrency, max_keepalive_connections=concurrency)
+    async with httpx.AsyncClient(timeout=timeout, limits=limits) as client:
+        await asyncio.gather(*(probe(str(h), client) for h in net.hosts()))
+    found.sort(key=lambda d: tuple(int(p) for p in d["address"].split(".")))
+    return found
+
 
 async def add_device(settings: Settings, name: str | None, address: str, token: str, actor: str = "admin") -> int:
     info = await call(address, None, "GET", "/info")
