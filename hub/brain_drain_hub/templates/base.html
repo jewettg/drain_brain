@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}brain_drain_hub{% endblock %}</title>
+<title>{% block title %}Drain Brain Hub{% endblock %}</title>
 <script src="/static/htmx.min.js"></script>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2430; --muted:#6b7480; --line:#dfe3e8; --accent:#2563eb;
@@ -16,10 +16,11 @@
   main { max-width:1100px; margin:0 auto; padding:1rem; }
   .badge { background:var(--alarm); color:#fff; border-radius:999px; padding:0 .5rem; font-size:.8rem; }
   .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:.8rem; }
-  .card { background:var(--card); border:1px solid var(--line); border-left:6px solid var(--ok); border-radius:8px; padding:.8rem; color:inherit; text-decoration:none; display:block; }
+  .card { background:var(--card); border:1px solid var(--line); border-left:6px solid var(--ok); border-radius:8px; padding:.8rem; color:inherit; }
+  .card > a { color:inherit; text-decoration:none; display:block; }
   .card.warn { border-left-color:var(--warn); background:#fff8ec; }
   .card.alarm { border-left-color:var(--alarm); background:#fdeceb; }
-  .card.offline { border-left-color:var(--off); background:#eef0f2; color:var(--muted); }
+  .card.offline { border-left-color:var(--alarm); background:#fdeceb; color:var(--muted); }
   .card h3 { margin:0 0 .4rem; }
   .row { display:flex; justify-content:space-between; font-size:.9rem; }
   .gauge { height:10px; background:var(--line); border-radius:5px; overflow:hidden; margin:.3rem 0; }
@@ -27,7 +28,7 @@
   .panel { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:1rem; margin-bottom:1rem; }
   table { width:100%; border-collapse:collapse; font-size:.9rem; }
   th, td { text-align:left; padding:.35rem .4rem; border-bottom:1px solid var(--line); }
-  input, textarea, button { font:inherit; padding:.45rem .6rem; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); }
+  input, textarea, button, select { font:inherit; padding:.45rem .6rem; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); }
   textarea { width:100%; font-family:ui-monospace, monospace; font-size:.85rem; }
   button { background:var(--accent); color:#fff; border-color:var(--accent); cursor:pointer; }
   button.secondary { background:#fff; color:var(--accent); }
@@ -36,14 +37,21 @@
   .msg-ok { color:var(--ok); } .msg-err { color:var(--alarm); }
   .muted { color:var(--muted); }
   .pill { display:inline-block; padding:0 .5rem; border-radius:999px; font-size:.8rem; background:var(--line); }
+  .pill.ok { background:var(--ok); color:#fff; }
   .pill.alarm { background:var(--alarm); color:#fff; } .pill.warn { background:var(--warn); color:#fff; }
+  details.disclosure summary { cursor:pointer; color:var(--accent); font-size:.85rem; list-style:none; }
+  details.disclosure summary::-webkit-details-marker { display:none; }
+  details.disclosure summary::before { content:"\25B8  "; }
+  details.disclosure[open] summary::before { content:"\25BE  "; }
+  details.disclosure .kv { font-size:.85rem; color:var(--muted); margin-top:.3rem; }
 </style>
 </head>
 <body>
 <header>
-  <a class="brand" href="/">brain_drain_hub</a>
+  <a class="brand" href="/">Drain Brain Hub</a>
   <a href="/">Fleet</a>
-  <a href="/alerts">Alerts {% if nav_alerts %}<span class="badge">{{ nav_alerts }}</span>{% endif %}</a>
+  <a href="/events">Events</a>
+  <a href="/alerts">Alerts <span id="nav-alert-badge" hx-get="/fragments/nav_alerts" hx-trigger="load, every 5s" hx-swap="innerHTML">{% if nav_alerts %}<span class="badge">{{ nav_alerts }}</span>{% endif %}</span></a>
   <a href="/admin">Administration</a>
   <form method="post" action="/logout" style="margin-left:auto"><button class="secondary" type="submit">Log out</button></form>
 </header>

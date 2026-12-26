@@ -1,77 +1,70 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>drain_brain</title>
+<title>Drain Brain</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2430;--mut:#667085;--line:#e3e6ec;--ok:#1a7f4b;--warn:#b86e00;--bad:#c0262d;--acc:#2057c9}
-*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:#fff;border-bottom:1px solid var(--line)}
-h1{font-size:18px;margin:0}main{max-width:900px;margin:0 auto;padding:16px;display:grid;gap:14px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
-.card h2{font-size:14px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);margin:0 0 10px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
-.kv b{display:block;font-size:20px}.kv span{color:var(--mut);font-size:12px}
+:root{--bg:#eef3fb;--card:#fff;--ink:#1d2430;--mut:#667085;--line:#e3e6ec;--ok:#1a7f4b;--warn:#b86e00;--bad:#c0262d;--acc:#2057c9}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;display:flex;flex-direction:column;align-items:center}
+header{display:flex;align-items:center;gap:10px;padding:22px 16px 8px}
+header h1{font-size:19px;margin:0;font-weight:700;letter-spacing:.01em}
+header small{display:block;color:var(--mut);font-size:12px;font-weight:400}
+main{width:100%;max-width:420px;padding:8px 16px 32px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 1px 2px rgba(20,30,50,.04)}
+.conn{font-size:13px;padding:2px 10px;border-radius:999px;background:#eee}
+.conn.ok{background:#e7f6ee;color:var(--ok)}.conn.bad{background:#fbe9e9;color:var(--bad)}
+.statusgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.stat b{display:block;font-size:22px;line-height:1.2}.stat span{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.03em}
 .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
-button{font:inherit;padding:8px 12px;border:1px solid var(--acc);background:var(--acc);color:#fff;border-radius:7px;cursor:pointer}
-button.sec{background:#fff;color:var(--acc)}button.danger{background:var(--bad);border-color:var(--bad)}
-input,select,textarea{font:inherit;padding:7px;border:1px solid var(--line);border-radius:6px;width:100%}
-label{font-size:12px;color:var(--mut);display:block;margin-top:8px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}.row>*{flex:1;min-width:120px}
-.bar{height:14px;background:#e9edf3;border-radius:7px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ok)}
-table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:5px 6px;border-bottom:1px solid var(--line)}
-textarea{font-family:ui-monospace,monospace;font-size:12px;min-height:200px}#msg{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);background:#1d2430;color:#fff;padding:8px 14px;border-radius:8px;display:none}
+.bar{height:12px;background:#e9edf3;border-radius:6px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;background:var(--acc)}
+button{font:inherit;padding:10px 14px;border:1px solid var(--acc);background:var(--acc);color:#fff;border-radius:8px;cursor:pointer}
+button.sec{background:#fff;color:var(--acc)}
+input,select{font:inherit;padding:8px;border:1px solid var(--line);border-radius:7px;width:100%}
+label{font-size:12px;color:var(--mut);display:block;margin-top:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}.row>*{flex:1;min-width:120px}
 .hidden{display:none}
+footer{color:var(--mut);font-size:11.5px;text-align:center;padding:4px 16px 20px}
+#msg{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);background:#1d2430;color:#fff;padding:8px 14px;border-radius:8px;display:none}
 </style></head><body>
-<header><h1 id="title">drain_brain</h1><span id="conn" class="warn">connecting…</span></header>
-<div id="alertbar" class="hidden" style="background:var(--bad);color:#fff;padding:10px 16px;display:flex;justify-content:center;gap:14px;align-items:center;flex-wrap:wrap">
- <span id="alerttxt"></span><button class="sec" style="color:var(--bad)" onclick="ackMissedDose()">Acknowledge</button></div>
+<header>
+ <svg width="38" height="38" viewBox="0 0 64 64" aria-hidden="true">
+  <path d="M32 4C32 4 12 30 12 42a20 20 0 0 0 40 0C52 30 32 4 32 4Z" fill="#2057c9"/>
+  <path d="M32 4C32 4 12 30 12 42a20 20 0 0 0 40 0C52 30 32 4 32 4Z" fill="url(#g)" opacity=".5"/>
+  <defs><linearGradient id="g" x1="12" y1="4" x2="52" y2="62"><stop offset="0" stop-color="#6fa8ff"/><stop offset="1" stop-color="#2057c9" stop-opacity="0"/></linearGradient></defs>
+  <circle cx="26" cy="38" r="2.6" fill="#fff"/><circle cx="37" cy="33" r="2.6" fill="#fff"/><circle cx="33" cy="46" r="2.6" fill="#fff"/>
+  <path d="M26 38 37 33M37 33 33 46M26 38 33 46" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".85"/>
+ </svg>
+ <div><h1 id="title">Drain Brain<small id="sub">connecting…</small></h1></div>
+</header>
 <main>
-<section id="setup" class="card hidden"><h2>First-time setup</h2>
- <p>Choose the Wi-Fi network this device should join, and set an API token (16+ characters; keep it, scripts and the hub need it).</p>
+
+<section id="setup" class="card hidden"><h2 style="margin-top:0;font-size:15px">First-time setup</h2>
+ <p style="color:var(--mut);font-size:13px">Choose the Wi-Fi network this device should join, and set an API token (16+ characters -- keep it; the hub needs it).</p>
  <label>Wi-Fi network</label><div class="row"><select id="s_ssid_pick" onchange="$('s_ssid').classList.toggle('hidden',this.value!=='__manual');if(this.value!=='__manual')$('s_ssid').value=this.value;else $('s_ssid').value=''"><option value="">Scanning…</option><option value="__manual">Type SSID manually…</option></select><button class="sec" type="button" onclick="scanWifi()">Rescan</button></div>
  <input id="s_ssid" placeholder="SSID" class="hidden"><label>Wi-Fi password</label><input id="s_pw" type="password">
  <label>Device name</label><input id="s_name" value="drain_brain"><label>Time zone</label><select id="s_tz"></select>
  <label>API token</label><div class="row"><input id="s_tok"><button class="sec" onclick="genTok('s_tok')">Generate</button></div>
  <p><button onclick="provision()">Save and connect</button></p></section>
 
-<section id="login" class="card hidden"><h2>Sign in</h2><label>API token</label><input id="tok" type="password"><p><button onclick="login()">Sign in</button></p></section>
+<section id="login" class="card hidden"><h2 style="margin-top:0;font-size:15px">Sign in</h2><label>API token</label><input id="tok" type="password"><p><button onclick="login()">Sign in</button></p></section>
 
-<div id="app" class="hidden" style="display:none;gap:14px">
-<section class="card"><h2>Status</h2><div class="grid" id="status"></div></section>
-<section class="card"><h2>Bottle</h2><div class="bar"><i id="bbar" style="width:0"></i></div><p id="btxt"></p>
- <div class="row"><button class="sec" onclick="resetBottle()">Bottle is full (reset)</button></div>
- <h2 style="margin-top:14px">Calibrate flow</h2><div class="row"><div><label>Seconds run</label><input id="c_s" type="number" value="30"></div><div><label>Measured mL</label><input id="c_ml" type="number" step="0.1"></div><button class="sec" onclick="calibrate()">Save</button></div>
- <p style="color:var(--mut);font-size:12px">Run a timed dispense into a measuring cup, then enter what you measured.</p></section>
-<section class="card"><h2>Dispense now</h2><div class="row"><div><label>Amount (mL)</label><input id="d_ml" type="number" value="5" step="0.5"></div><button onclick="dispense('ml')">Dispense mL</button>
- <div><label>or seconds</label><input id="d_s" type="number" value="3" step="0.5"></div><button class="sec" onclick="dispense('seconds')">Run seconds</button><button class="danger" onclick="post('/dispense/cancel')">Stop</button></div></section>
-<section class="card"><h2>Schedule</h2><textarea id="sched" spellcheck="false"></textarea>
- <div class="row" style="margin-top:8px"><button onclick="saveSched()">Save schedule</button><button class="sec" onclick="loadSched()">Reload</button></div>
- <p style="color:var(--mut);font-size:12px">types: weekly (days: sun…sat), interval (every_days), monthly (day_of_month), once (date). amount: {"ml":n} or {"seconds":n}. Times are local to the time zone below.</p>
- <h2>Next runs</h2><table id="next"></table></section>
-<section class="card"><h2>Diagnostics</h2>
- <p style="color:var(--mut);font-size:12px">Manual hardware test mode: toggle LEDs, read raw switches, and fire a custom-length valve pulse. Normal operation (LEDs, schedule, button dispense) pauses while this is on; it leaves the valve closed either way.</p>
- <div class="row"><button id="diagbtn" onclick="toggleDiag()">Enable diagnostics</button></div>
- <div id="diagpanel" class="hidden" style="margin-top:10px">
-  <h2 style="margin-top:0">LEDs</h2><div class="row" id="diagleds"></div>
-  <h2>Valve pulse</h2><div class="row"><div><label>Output</label><select id="dg_out"><option value="a">A (stock Open)</option><option value="b">B (stock Close)</option></select></div><div><label>Milliseconds (50-3000)</label><input id="dg_ms" type="number" value="500" min="50" max="3000"></div><button onclick="diagPulse()">Pulse</button></div>
-  <h2>Switches &amp; sensors</h2><div class="grid" id="diaginputs"></div>
- </div></section>
-<section class="card"><h2>Events</h2><table id="events"></table></section>
-<section class="card"><h2>Backup</h2>
- <p style="color:var(--mut);font-size:12px">A text (JSON) snapshot of settings, calibration and the schedule. Keep the file somewhere safe; restoring one does not touch Wi-Fi or the API token. Factory reset no longer erases the schedule or calibration, but a backup still gives you an exact way back after any change.</p>
- <div class="row"><button class="sec" onclick="downloadBackup()">Download backup</button><button class="sec" onclick="$('restoreFile').click()">Restore from file…</button><input id="restoreFile" type="file" accept="application/json" class="hidden" onchange="restoreBackupFile(event)"></div></section>
-<section class="card"><h2>Settings</h2><div class="grid">
- <div><label>Name</label><input id="f_name"></div><div><label>Time zone</label><select id="f_tz"></select></div>
- <div><label>Drive mode</label><select id="f_mode"><option value="pulse_valve">pulse_valve</option><option value="motor_continuous">motor_continuous</option></select></div>
- <div><label>Max dispense (s)</label><input id="f_max" type="number"></div><div><label>Button dose (s)</label><input id="f_btn" type="number" step="0.5"></div>
- <div><label>Bottle capacity (mL)</label><input id="f_cap" type="number"></div><div><label>Flow (mL/s)</label><input id="f_flow" type="number" step="0.01"></div>
- <div><label>Low bottle %</label><input id="f_low" type="number"></div><div><label>Battery floor %</label><input id="f_floor" type="number"></div>
- <div><label>Webhook URL (push events)</label><input id="f_hook" placeholder="http://hub:8000/hook/&lt;id&gt;"></div>
- <div><label>Float alarm</label><select id="f_float"><option value="true">enabled</option><option value="false">disabled</option></select></div></div>
- <div class="row" style="margin-top:10px"><button onclick="saveCfg()">Save settings</button><button class="sec" onclick="post('/float/clear')">Clear flood alarm</button><button class="sec" onclick="if(confirm('Reboot?'))post('/reboot')">Reboot</button></div></section>
-</div></main><div id="msg"></div>
+<div id="app" class="hidden" style="display:grid;gap:14px">
+<div id="alertbar" class="card hidden" style="border-color:var(--bad);background:#fbe9e9;color:var(--bad)">
+ <strong id="alerttxt" style="display:block;font-size:13px"></strong>
+ <p style="margin:8px 0 0"><button class="sec" style="border-color:var(--bad);color:var(--bad)" onclick="ackMissedDose()">Acknowledge</button></p></div>
+
+<section class="card">
+ <div class="statusgrid" id="status"></div>
+ <div style="margin-top:14px"><div class="bar"><i id="bbar" style="width:0"></i></div>
+ <p id="btxt" style="color:var(--mut);font-size:13px;margin:6px 0 0"></p></div>
+</section>
+
+</div>
+</main>
+<footer>Full control, scheduling, diagnostics and backups live on the Drain Brain Hub.</footer>
+<div id="msg"></div>
 <script>
 const TZS={"US Eastern":"EST5EDT,M3.2.0,M11.1.0","US Central":"CST6CDT,M3.2.0,M11.1.0","US Mountain":"MST7MDT,M3.2.0,M11.1.0","US Arizona (no DST)":"MST7","US Pacific":"PST8PDT,M3.2.0,M11.1.0","UTC":"UTC0"};
-const $=id=>document.getElementById(id);let tok=localStorage.getItem('db_tok')||'',cfgLoaded=false;
-for(const s of ['s_tz','f_tz'])for(const[k,v]of Object.entries(TZS))$(s).add(new Option(k+' ('+v+')',v));
+const $=id=>document.getElementById(id);let tok=localStorage.getItem('db_tok')||'';
+for(const[k,v]of Object.entries(TZS))$('s_tz').add(new Option(k+' ('+v+')',v));
 function toast(t){const m=$('msg');m.textContent=t;m.style.display='block';setTimeout(()=>m.style.display='none',2800)}
 async function api(path,opt={}){const h={'Content-Type':'application/json'};if(tok)h.Authorization='Bearer '+tok;
  const r=await fetch('/api/v1'+path,{...opt,headers:h});let j={};try{j=await r.json()}catch(e){}
@@ -89,62 +82,29 @@ async function scanWifi(){const sel=$('s_ssid_pick');sel.innerHTML='<option valu
   else{sel.value='__manual';$('s_ssid').classList.remove('hidden')}
  }catch(e){sel.innerHTML='<option value="__manual">Scan failed — type SSID manually</option>';sel.value='__manual';$('s_ssid').classList.remove('hidden')}}
 async function provision(){try{const r=await api('/provision',{method:'POST',body:JSON.stringify({ssid:$('s_ssid').value,password:$('s_pw').value,name:$('s_name').value,tz:$('s_tz').value,token:$('s_tok').value})});
- localStorage.setItem('db_tok',$('s_tok').value);alert('Saved. The device is rebooting and joining your Wi-Fi. Keep this API token: '+$('s_tok').value+'\nFind its address on your router (host '+r.device_id+').')}catch(e){toast(e.message)}}
+ localStorage.setItem('db_tok',$('s_tok').value);alert('Saved. The device is rebooting and joining your Wi-Fi. Keep this API token: '+$('s_tok').value+'\nAdd it to the Drain Brain Hub (device id '+r.device_id+').')}catch(e){toast(e.message)}}
 function login(){tok=$('tok').value;localStorage.setItem('db_tok',tok);refresh()}
-function kv(l,v,c){return `<div class="kv"><b class="${c||''}">${v}</b><span>${l}</span></div>`}
+function kv(l,v,c){return `<div class="stat"><b class="${c||''}">${v}</b><span>${l}</span></div>`}
 async function refresh(){
- let info;try{info=await api('/info');$('conn').textContent='online';$('conn').className='ok'}catch(e){$('conn').textContent='offline';$('conn').className='bad';return}
- $('title').textContent=info.name+' · '+info.firmware;
+ let info;try{info=await api('/info');$('sub').textContent=info.name+' · '+info.firmware}catch(e){$('sub').textContent='offline';return}
  const showSetup=info.provisioning||!info.token_set;
  if(showSetup&&!setupShown)scanWifi();
  setupShown=showSetup;
  $('setup').classList.toggle('hidden',!showSetup);
  if(!info.token_set){$('login').classList.add('hidden');$('app').style.display='none';return}
- let s;try{s=await api('/status')}catch(e){if(e.status==401){$('login').classList.remove('hidden');$('app').style.display='none'}return}
+ let s;try{s=await api('/status');$('sub').textContent=info.name+' · online'}catch(e){if(e.status==401){$('login').classList.remove('hidden');$('app').style.display='none'}else $('sub').textContent=info.name+' · offline';return}
  $('login').classList.add('hidden');$('app').style.display='grid';
  $('status').innerHTML=kv('Power',s.power=='adapter'?'Adapter':'Battery',s.power=='adapter'?'ok':'warn')+
-  kv('Battery',s.battery_pct==null?'–':s.battery_pct+'%',s.battery_level=='ok'?'':(s.battery_level=='low'?'warn':'bad'))+
-  kv('Float',s.float=='ok'?'Dry':'FLOOD',s.float=='ok'?'ok':'bad')+kv('Bottle',s.bottle.present?s.bottle.state:'missing',s.bottle.present&&s.bottle.state!='empty'?(s.bottle.state=='low'?'warn':'ok'):'bad')+
-  kv('Motor',s.motor)+kv('Mode',s.mode)+kv('Wi-Fi',s.rssi+' dBm')+kv('IP',s.ip)+kv('Clock',s.time_valid?new Date(s.time*1000).toLocaleString():'not set','')+kv('Uptime',Math.round(s.uptime_s/60)+' min');
- $('bbar').style.width=s.bottle.pct+'%';$('btxt').textContent=`${s.bottle.remaining_ml.toFixed(0)} of ${s.bottle.capacity_ml.toFixed(0)} mL (${s.bottle.pct.toFixed(0)}%)`;
- showMissedDose(s.missed_dose,s.missed_dose_detail);
- api('/events?since='+Math.max(0,s.event_seq-15)).then(e=>{$('events').innerHTML='<tr><th>#</th><th>time</th><th>event</th><th>data</th></tr>'+e.events.reverse().map(x=>`<tr><td>${x.seq}</td><td>${x.time_valid?new Date(x.time*1000).toLocaleString():'(clock not set)'}</td><td>${x.type}</td><td>${JSON.stringify(x.data)}</td></tr>`).join('')});
- api('/schedule/next').then(n=>{$('next').innerHTML='<tr><th>local time</th><th>entry</th><th>amount</th></tr>'+n.runs.map(x=>`<tr><td>${x.local}</td><td>${x.entry}</td><td>${x.ml?x.ml+' mL':x.seconds+' s'}</td></tr>`).join('')});
- if(!cfgLoaded){cfgLoaded=true;loadCfg();loadSched();api('/diagnostics').then(d=>setDiag(d.enabled)).catch(()=>{})}}
-async function loadCfg(){const c=await api('/config');$('f_name').value=c.name;$('f_tz').value=c.tz;if(![...$('f_tz').options].some(o=>o.value==c.tz))$('f_tz').add(new Option(c.tz,c.tz,true,true));
- $('f_mode').value=c.drive_mode;$('f_max').value=c.max_dispense_seconds;$('f_btn').value=c.button_dose_seconds;$('f_cap').value=c.capacity_ml;$('f_flow').value=c.flow_ml_per_s;$('f_low').value=c.low_percent;$('f_floor').value=c.battery_floor_pct;$('f_hook').value=c.webhook;$('f_float').value=String(c.float_enabled)}
-async function saveCfg(){try{await api('/config',{method:'PUT',body:JSON.stringify({name:$('f_name').value,tz:$('f_tz').value,drive_mode:$('f_mode').value,max_dispense_seconds:+$('f_max').value,button_dose_seconds:+$('f_btn').value,capacity_ml:+$('f_cap').value,flow_ml_per_s:+$('f_flow').value,low_percent:+$('f_low').value,battery_floor_pct:+$('f_floor').value,webhook:$('f_hook').value,float_enabled:$('f_float').value=='true'})});toast('Saved');refresh()}catch(e){toast(e.message)}}
-async function loadSched(){$('sched').value=JSON.stringify(await api('/schedule'),null,2)}
-async function saveSched(){try{await api('/schedule',{method:'PUT',body:$('sched').value});toast('Schedule saved');loadSched();refresh()}catch(e){toast(e.message)}}
-function dispense(k){post('/dispense',k=='ml'?{ml:+$('d_ml').value}:{seconds:+$('d_s').value})}
-function resetBottle(){if(confirm('Mark the bottle as full?'))post('/bottle/reset')}
-function calibrate(){post('/calibration',{seconds:+$('c_s').value,measured_ml:+$('c_ml').value})}
+  kv('Battery',s.battery_pct==null?'–':s.battery_pct+'%',s.battery_pct==null?'':(s.battery_pct>20?'ok':'bad'))+
+  kv('Float',s.float=='ok'?'Dry':'FLOOD',s.float=='ok'?'ok':'bad')+kv('Bottle',s.bottle.present?s.bottle.state:'missing',s.bottle.present&&s.bottle.state!='empty'?(s.bottle.state=='low'?'warn':'ok'):'bad');
+ $('bbar').style.width=(s.bottle.pct||0)+'%';$('btxt').textContent=`${s.bottle.remaining_ml.toFixed(0)} of ${s.bottle.capacity_ml.toFixed(0)} mL (${(s.bottle.pct||0).toFixed(0)}%)`;
+ showMissedDose(s.missed_dose,s.missed_dose_detail)}
 let notifiedMissedAt=null;
-if('Notification' in window && Notification.permission==='default') Notification.requestPermission();
 function showMissedDose(on,d){
  $('alertbar').classList.toggle('hidden',!on);
  if(!on){notifiedMissedAt=null;return}
  const when=d?new Date(d.scheduled_for*1000).toLocaleString():'unknown time';
- const txt=`Missed dose: schedule entry #${d?d.entry:'?'} was due ${when} (${d?Math.round(d.late_s):'?'}s late) — the device was likely off or rebooting. It was not made up.`;
- $('alerttxt').textContent=txt;
- if(d&&notifiedMissedAt!==d.scheduled_for&&'Notification' in window&&Notification.permission==='granted'){
-  notifiedMissedAt=d.scheduled_for;new Notification('drain_brain: missed dose',{body:txt})}}
-function ackMissedDose(){post('/missed-dose/clear')}
-async function downloadBackup(){try{const b=await api('/backup');const blob=new Blob([JSON.stringify(b,null,2)],{type:'application/json'});
- const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(b.device_id||'drain_brain')+'-backup.json';a.click();URL.revokeObjectURL(a.href)}catch(e){toast(e.message)}}
-async function restoreBackupFile(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;
- if(!confirm('Restore settings and schedule from '+f.name+'? This overwrites current settings (not Wi-Fi or the API token).'))return;
- try{const body=await f.text();await api('/backup',{method:'PUT',body});toast('Restored');refresh()}catch(e){toast(e.message)}}
-let diagOn=false,diagTimer=null;
-const LED_NAMES=['LED1 blue','LED2 green','LED3 amber','LED4 red'];
-async function toggleDiag(){try{const d=await api('/diagnostics',{method:'POST',body:JSON.stringify({enabled:!diagOn})});setDiag(d.enabled)}catch(e){toast(e.message)}}
-function setDiag(on){diagOn=on;$('diagbtn').textContent=on?'Disable diagnostics':'Enable diagnostics';$('diagbtn').className=on?'danger':'';$('diagpanel').classList.toggle('hidden',!on);
- if(on){if(!$('diagleds').childElementCount)$('diagleds').innerHTML=LED_NAMES.map((n,i)=>`<button class="sec" onclick="diagLed(${i},true)">${n} on</button><button class="sec" onclick="diagLed(${i},false)">${n} off</button>`).join('');
-  diagTimer=setInterval(refreshDiagInputs,2000);refreshDiagInputs()}else if(diagTimer){clearInterval(diagTimer);diagTimer=null}}
-async function diagLed(i,on){try{await api('/diagnostics/led',{method:'POST',body:JSON.stringify({index:i,on})})}catch(e){toast(e.message)}}
-async function diagPulse(){try{await api('/diagnostics/pulse',{method:'POST',body:JSON.stringify({output:$('dg_out').value,ms:+$('dg_ms').value})});toast('Pulsed')}catch(e){toast(e.message)}}
-async function refreshDiagInputs(){try{const d=await api('/diagnostics');setDiag(d.enabled);if(!d.enabled)return;const i=d.inputs;
- $('diaginputs').innerHTML=kv('User button',i.user_button?'PRESSED':'released',i.user_button?'warn':'ok')+kv('Reset button (SW1)',i.reset_button?'PRESSED':'released',i.reset_button?'warn':'ok')+
-  kv('Bottle',i.bottle_present?'present':'ejected',i.bottle_present?'ok':'warn')+kv('Float',i.flooded?'WET':'dry',i.flooded?'bad':'ok')+kv('Ext power',i.ext_power?'adapter':'battery')+kv('Battery pin',i.battery_pin_mv+' mV')}catch(e){}}
+ $('alerttxt').textContent=`Missed dose: entry #${d?d.entry:'?'} was due ${when} — not made up.`}
+function ackMissedDose(){post('/missed_dose/clear')}
 refresh();setInterval(refresh,5000);
 </script></body></html>

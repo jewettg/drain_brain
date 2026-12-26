@@ -5,7 +5,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
@@ -14,12 +14,24 @@ from fastapi.templating import Jinja2Templates
 from . import alerts, core, db, notify
 from .config import Settings
 from .core import DeviceError, SIG_HEADER
+from .labels import label
 
 HERE = Path(__file__).parent
 
 
 def fmt_ts(ts):
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) if ts else "-"
+
+
+def fmt_num(value, decimals=1):
+    """None-safe, trailing-zero-free number formatting for the UI (e.g. 95.17427825927734 -> "95.2")."""
+    if value is None:
+        return "-"
+    try:
+        v = round(float(value), decimals)
+    except (TypeError, ValueError):
+        return str(value)
+    return str(int(v)) if decimals == 0 else f"{v:g}"
 
 
 def card_state(d: dict) -> str:
@@ -47,11 +59,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if task:
             task.cancel()
 
-    app = FastAPI(title="brain_drain_hub", lifespan=lifespan)
+    app = FastAPI(title="Drain Brain Hub", lifespan=lifespan)
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.filters["ts"] = fmt_ts
+    tpl.env.filters["num"] = fmt_num
+    tpl.env.filters["label"] = label
     # auto_error=False: never let FastAPI's own HTTPBasic dependency force a native browser popup by
     # itself. Every 401 below is raised explicitly, so headers (and whether to even send
     # WWW-Authenticate) are always our own choice.
@@ -303,6 +317,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(409, "no channel configured, or delivery failed (check the hub's logs)")
         return {"delivered": delivered}
 
+    @app.post("/api/v1/devices/{dev_id}/float/clear")
+    async def api_float_clear(dev_id: int, actor: str = Depends(auth)):
+        return await run(dev_id, actor, "float_clear", "POST", "/float/clear")
+
+    @app.post("/api/v1/devices/{dev_id}/missed_dose/clear")
+    async def api_missed_dose_clear(dev_id: int, actor: str = Depends(auth)):
+        return await run(dev_id, actor, "missed_dose_clear", "POST", "/missed_dose/clear")
+
+    @app.get("/api/v1/devices/{dev_id}/diagnostics", dependencies=api)
+    async def api_diag_get(dev_id: int):
+        return await run(dev_id, "admin", "diag_get", "GET", "/diagnostics")
+
+    @app.post("/api/v1/devices/{dev_id}/diagnostics", dependencies=api)
+    async def api_diag_set(dev_id: int, payload: dict, actor: str = Depends(auth)):
+        return await run(dev_id, actor, "diag_set", "POST", "/diagnostics", payload)
+
+    @app.get("/api/v1/devices/{dev_id}/backup", dependencies=api)
+    async def api_backup_get(dev_id: int):
+        return await run(dev_id, "admin", "backup_get", "GET", "/backup")
+
+    @app.put("/api/v1/devices/{dev_id}/backup")
+    async def api_backup_put(dev_id: int, payload: dict, actor: str = Depends(auth)):
+        return await run(dev_id, actor, "backup_restore", "PUT", "/backup", payload)
+
     @app.post("/api/v1/alerts/{alert_id}/ack")
     def api_ack(alert_id: int, actor: str = Depends(auth)):
         c = conn()
@@ -322,6 +360,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return c.execute("SELECT COUNT(*) FROM alerts WHERE state='open' AND ack_by IS NULL").fetchone()[0]
         finally:
             c.close()
+
+    @app.get("/fragments/nav_alerts", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+    def ui_nav_alerts(request: Request):
+        """Polled from the header on every page, so the Alerts badge (and anything else driven by open-alert
+        state) updates on its own -- no full page reload needed to notice a new or acknowledged alert."""
+        n = open_alert_count()
+        return HTMLResponse(f'<span class="badge">{n}</span>' if n else "")
 
     @app.get("/", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
     def ui_dashboard(request: Request):
@@ -419,6 +464,100 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return render(request, "_msg.html", ok=False, text=f"Invalid JSON: {e}")
         return await action_msg(request, run(dev_id, actor, "schedule_put", "PUT", "/schedule", doc),
                                 "Schedule saved")
+
+    @app.post("/ui/devices/{dev_id}/float_clear", response_class=HTMLResponse)
+    async def ui_float_clear(request: Request, dev_id: int, actor: str = Depends(web_auth)):
+        return await action_msg(request, run(dev_id, actor, "float_clear", "POST", "/float/clear"),
+                                "Float alarm cleared")
+
+    @app.post("/ui/devices/{dev_id}/missed_dose_clear", response_class=HTMLResponse)
+    async def ui_missed_dose_clear(request: Request, dev_id: int, actor: str = Depends(web_auth)):
+        return await action_msg(request, run(dev_id, actor, "missed_dose_clear", "POST", "/missed_dose/clear"),
+                                "Missed-dose alert cleared")
+
+    # ---- diagnostics (device page) -------------------------------------------
+    async def diag_fragment(request, dev_id):
+        try:
+            diag = await run(dev_id, "admin", "diag_get", "GET", "/diagnostics")
+            error = None
+        except HTTPException as e:
+            diag, error = {"enabled": False, "inputs": {}}, str(e.detail)
+        return render(request, "_diagnostics.html", dev_id=dev_id, diag=diag, error=error)
+
+    @app.get("/fragments/device/{dev_id}/diag", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+    async def ui_diag_fragment(request: Request, dev_id: int):
+        return await diag_fragment(request, dev_id)
+
+    @app.post("/ui/devices/{dev_id}/diag/toggle", response_class=HTMLResponse)
+    async def ui_diag_toggle(request: Request, dev_id: int, enabled: str = Form(...), actor: str = Depends(web_auth)):
+        try:
+            await run(dev_id, actor, "diag_set", "POST", "/diagnostics", {"enabled": enabled == "on"})
+        except HTTPException:
+            pass
+        return await diag_fragment(request, dev_id)
+
+    @app.post("/ui/devices/{dev_id}/diag/led", response_class=HTMLResponse)
+    async def ui_diag_led(request: Request, dev_id: int, index: int = Form(...), on: str = Form(...),
+                          actor: str = Depends(web_auth)):
+        try:
+            await run(dev_id, actor, "diag_led", "POST", "/diagnostics/led", {"index": index, "on": on == "on"})
+        except HTTPException:
+            pass
+        return await diag_fragment(request, dev_id)
+
+    @app.post("/ui/devices/{dev_id}/diag/pulse", response_class=HTMLResponse)
+    async def ui_diag_pulse(request: Request, dev_id: int, output: str = Form(...), ms: int = Form(...),
+                            actor: str = Depends(web_auth)):
+        try:
+            await run(dev_id, actor, "diag_pulse", "POST", "/diagnostics/pulse", {"output": output, "ms": ms})
+        except HTTPException:
+            pass
+        return await diag_fragment(request, dev_id)
+
+    # ---- backup (device page) -------------------------------------------------
+    @app.get("/devices/{dev_id}/backup.json", dependencies=[Depends(web_auth)])
+    async def ui_backup_download(dev_id: int):
+        data = await run(dev_id, "admin", "backup_get", "GET", "/backup")
+        c = conn()
+        try:
+            fname = (get_dev(c, dev_id)["name"] or "device").replace(" ", "_") + "-backup.json"
+        finally:
+            c.close()
+        return JSONResponse(data, headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+    @app.post("/ui/devices/{dev_id}/backup/restore", response_class=HTMLResponse)
+    async def ui_backup_restore(request: Request, dev_id: int, file: UploadFile = File(...),
+                                actor: str = Depends(web_auth)):
+        raw = await file.read()
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            return render(request, "_msg.html", ok=False, text="That file isn't valid JSON.")
+        return await action_msg(request, run(dev_id, actor, "backup_restore", "PUT", "/backup", doc),
+                                "Backup restored")
+
+    # ---- events (its own tab, every device, newest first) ---------------------
+    def events_ctx(device_id: int | None):
+        c = conn()
+        try:
+            q = "SELECT e.*, d.name AS device_name FROM events e JOIN devices d ON d.id=e.device_id "
+            params = []
+            if device_id:
+                q += "WHERE e.device_id=? "
+                params.append(device_id)
+            q += "ORDER BY e.ts DESC, e.seq DESC LIMIT 200"
+            return {"events": [dict(r) for r in c.execute(q, params)]}
+        finally:
+            c.close()
+
+    @app.get("/events", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+    def ui_events(request: Request, device: int | None = None):
+        return render(request, "events.html", nav_alerts=open_alert_count(), devices=fleet(),
+                      device_filter=device, **events_ctx(device))
+
+    @app.get("/fragments/events", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+    def ui_events_fragment(request: Request, device: int | None = None):
+        return render(request, "_events_list.html", device_filter=device, **events_ctx(device))
 
     @app.get("/alerts", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
     def ui_alerts(request: Request):

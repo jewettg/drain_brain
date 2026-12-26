@@ -81,6 +81,8 @@ static bool in_blackout(const db_schedule_t *s, db_date_t d)
 
 static bool applies_on(const db_sched_entry_t *e, db_date_t d)
 {
+    if (e->has_start && date_cmp(d, e->start) < 0) return false;
+    if (e->has_end && date_cmp(d, e->end) > 0) return false;
     switch (e->type) {
     case DB_SCHED_WEEKLY:
         return (e->days_mask >> weekday_of(d)) & 1;
@@ -110,6 +112,7 @@ const char *db_sched_validate(const db_schedule_t *s)
         if (e->type == DB_SCHED_WEEKLY && (e->days_mask & 0x7F) == 0) return "weekly entry needs at least one day";
         if (e->type == DB_SCHED_INTERVAL && (e->every_days < 1 || e->every_days > 365)) return "every_days must be 1..365";
         if (e->type == DB_SCHED_MONTHLY && (e->day_of_month < 1 || e->day_of_month > 31)) return "day_of_month must be 1..31";
+        if (e->has_start && e->has_end && date_cmp(e->start, e->end) > 0) return "start_date is after end_date";
         for (int j = 0; j < i; j++) if (s->entries[j].id == e->id) return "duplicate entry id";
     }
     return NULL;

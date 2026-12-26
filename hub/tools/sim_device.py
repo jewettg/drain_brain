@@ -41,6 +41,8 @@ class Sim:
         self.config = {"name": name, "tz": "UTC", "flow_ml_per_s": 2.5, "bottle_low_percent": 15,
                        "webhooks": list(hook_urls or [])}
         self.schedule: dict = {"entries": []}
+        self.diag_enabled = False
+        self.diag_leds = [False, False, False, False]
         self.jobs: dict[str, dict] = {}
         self.cursors: dict[str, int] = {u: 0 for u in self.config["webhooks"]}  # last seq acked per URL
         self.last_error: dict[str, str] = {}
@@ -272,6 +274,65 @@ def create_app(sim: Sim) -> FastAPI:
                 sim.float_state = "ok"
                 sim.emit("float_cleared")
             return {"float": sim.float_state}
+
+    @app.post(f"{P}/missed_dose/clear", dependencies=a)
+    def missed_dose_clear():
+        with sim.lock:
+            if sim.missed_dose:
+                sim.missed_dose, sim.missed_detail = False, {}
+                sim.emit("missed_dose_cleared")
+            return {"missed_dose": sim.missed_dose}
+
+    @app.get(f"{P}/diagnostics", dependencies=a)
+    def diag_get():
+        with sim.lock:
+            return {"enabled": sim.diag_enabled, "inputs": {
+                "user_button": False, "reset_button": False, "bottle_present": sim.bottle["present"],
+                "flooded": sim.float_wet, "ext_power": sim.power == "adapter", "battery_pin_mv": 1052}}
+
+    @app.post(f"{P}/diagnostics", dependencies=a)
+    def diag_set(body: dict):
+        with sim.lock:
+            sim.diag_enabled = bool(body.get("enabled"))
+            return {"enabled": sim.diag_enabled}
+
+    @app.post(f"{P}/diagnostics/led", dependencies=a)
+    def diag_led(body: dict):
+        if not sim.diag_enabled:
+            raise ApiError(409, "diag_off", "enable diagnostics first")
+        idx = int(body.get("index", -1))
+        if not 0 <= idx <= 3:
+            raise ApiError(400, "bad_index", "index must be 0-3")
+        with sim.lock:
+            sim.diag_leds[idx] = bool(body.get("on"))
+        return {}
+
+    @app.post(f"{P}/diagnostics/pulse", dependencies=a)
+    def diag_pulse(body: dict):
+        if not sim.diag_enabled:
+            raise ApiError(409, "diag_off", "enable diagnostics first")
+        if body.get("output") not in ("a", "b"):
+            raise ApiError(400, "bad_output", 'output must be "a" or "b"')
+        return {}
+
+    @app.get(f"{P}/backup", dependencies=a)
+    def backup_get():
+        with sim.lock:
+            return {"backup_version": 1, "device_id": sim.device_id, "exported_at": int(time.time()),
+                    "config": dict(sim.config), "schedule": dict(sim.schedule)}
+
+    @app.put(f"{P}/backup", dependencies=a)
+    def backup_put(body: dict):
+        cfg, sched = body.get("config"), body.get("schedule")
+        if not isinstance(cfg, dict) and not isinstance(sched, dict):
+            raise ApiError(400, "bad_backup", 'need a "config" and/or "schedule" object')
+        with sim.lock:
+            if isinstance(cfg, dict):
+                sim.config.update({k: v for k, v in cfg.items() if k != "token"})
+            if isinstance(sched, dict):
+                sim.schedule = sched
+            sim.emit("backup_restored")
+            return {"config": dict(sim.config), "schedule": dict(sim.schedule)}
 
     @app.post("/sim/fault", dependencies=a)
     def fault(body: dict):

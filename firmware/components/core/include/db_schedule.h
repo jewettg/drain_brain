@@ -24,6 +24,10 @@ typedef struct {
     uint8_t hour, minute;     /* local wall-clock time of day */
     float ml;                 /* amount: ml (>0) ... */
     float seconds;            /* ... or seconds (>0); exactly one is set */
+    bool has_start;           /* optional: entry produces no runs before `start` */
+    db_date_t start;
+    bool has_end;             /* optional: entry produces no runs after `end` (inclusive) */
+    db_date_t end;
 } db_sched_entry_t;
 
 typedef struct { db_date_t from, to; } db_blackout_t;   /* inclusive */

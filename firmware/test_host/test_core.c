@@ -95,6 +95,17 @@ static void test_other_types(void)
     CHECK(db_sched_next(&s, at(2026, 6, 30, 10, 0), &r));
     parts(r.when, &y, &mo, &d, &h, &mi);
     CHECK(mo == 7 && d == 15);
+    /* start_date / end_date gate a repeating entry */
+    s.entries[0] = weekly(1, 0x7F, 9, 0);
+    s.entries[0].has_start = true; s.entries[0].start = (db_date_t){2026, 8, 1};
+    s.entries[0].has_end = true; s.entries[0].end = (db_date_t){2026, 8, 31};
+    CHECK(db_sched_validate(&s) == NULL);
+    CHECK(db_sched_next(&s, at(2026, 7, 1, 0, 0), &r));
+    parts(r.when, &y, &mo, &d, &h, &mi);
+    CHECK(mo == 8 && d == 1);                                /* first run is clamped to start_date, not July */
+    CHECK(!db_sched_next(&s, at(2026, 8, 31, 9, 0), &r));    /* nothing left once end_date has passed */
+    s.entries[0].start = (db_date_t){2026, 9, 1};            /* start after end -> invalid */
+    CHECK(db_sched_validate(&s) != NULL);
     /* validation */
     s.entries[0] = weekly(1, 0, 9, 0);
     CHECK(db_sched_validate(&s) != NULL);

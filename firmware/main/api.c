@@ -121,6 +121,8 @@ static cJSON *schedule_to_json(const db_schedule_t *s)
         }
         snprintf(t, sizeof t, "%02u:%02u", e->hour, e->minute);
         cJSON_AddStringToObject(x, "time", t);
+        if (e->has_start) { date_str(e->start, t, sizeof t); cJSON_AddStringToObject(x, "start_date", t); }
+        if (e->has_end) { date_str(e->end, t, sizeof t); cJSON_AddStringToObject(x, "end_date", t); }
         cJSON *a = cJSON_AddObjectToObject(x, "amount");
         if (e->ml > 0) cJSON_AddNumberToObject(a, "ml", e->ml); else cJSON_AddNumberToObject(a, "seconds", e->seconds);
         cJSON_AddItemToArray(arr, x);
@@ -174,6 +176,8 @@ static const char *schedule_from_json(const cJSON *o, db_schedule_t *s)
         const cJSON *a = cJSON_GetObjectItemCaseSensitive(x, "amount");
         e->ml = (float)jnum(a, "ml", 0);
         e->seconds = (float)jnum(a, "seconds", 0);
+        e->has_start = parse_date(jstr(x, "start_date"), &e->start);
+        e->has_end = parse_date(jstr(x, "end_date"), &e->end);
     }
     const cJSON *b, *bl = cJSON_GetObjectItemCaseSensitive(o, "blackout");
     cJSON_ArrayForEach(b, bl) {
